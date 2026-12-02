@@ -63,28 +63,28 @@ const PourMoiSubNav: React.FC = () => {
     <div
       role="navigation"
       aria-label="Sous-navigation Pour moi"
-      className="inline-flex flex-wrap items-center gap-1.5 p-1.5 bg-white border border-[#E6ECF5] rounded-2xl shadow-xs"
+      className="flex flex-wrap items-center gap-1.5 p-1.5 bg-white border border-[#E6ECF5] rounded-2xl shadow-xs w-full sm:w-fit"
     >
       <Link
         to="/etudiant/recommandations"
-        className={`inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-semibold transition-colors ${
+        className={`flex-1 sm:flex-initial min-h-[44px] sm:min-h-[38px] inline-flex items-center justify-center gap-2 px-3.5 py-2 rounded-xl text-xs font-semibold transition-colors ${
           isRecommandations
             ? 'bg-[#3457D5] text-white'
             : 'text-[#69768C] hover:text-[#203454] hover:bg-[#F8FAFD]'
         }`}
       >
-        <Sparkles className="w-3.5 h-3.5" />
+        <Sparkles className="w-3.5 h-3.5 shrink-0" />
         <span>Recommandations</span>
       </Link>
       <Link
         to="/etudiant/eligibilite"
-        className={`inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-semibold transition-colors ${
+        className={`flex-1 sm:flex-initial min-h-[44px] sm:min-h-[38px] inline-flex items-center justify-center gap-2 px-3.5 py-2 rounded-xl text-xs font-semibold transition-colors ${
           isEligibilite
             ? 'bg-[#3457D5] text-white'
             : 'text-[#69768C] hover:text-[#203454] hover:bg-[#F8FAFD]'
         }`}
       >
-        <FileCheck2 className="w-3.5 h-3.5" />
+        <FileCheck2 className="w-3.5 h-3.5 shrink-0" />
         <span>Vérifier mon éligibilité</span>
       </Link>
     </div>
@@ -135,7 +135,7 @@ const ActivitesSubNav: React.FC = () => {
     <div
       role="navigation"
       aria-label="Sous-navigation Activités"
-      className="inline-flex flex-wrap items-center gap-1.5 p-1.5 bg-white border border-[#E6ECF5] rounded-2xl shadow-xs"
+      className="flex flex-wrap items-center gap-1.5 p-1.5 bg-white border border-[#E6ECF5] rounded-2xl shadow-xs w-full sm:w-fit"
     >
       {tabs.map((tab) => {
         const Icon = tab.icon;
@@ -143,13 +143,13 @@ const ActivitesSubNav: React.FC = () => {
           <Link
             key={tab.to}
             to={tab.to}
-            className={`inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-semibold transition-colors ${
+            className={`flex-1 sm:flex-initial min-h-[44px] sm:min-h-[38px] inline-flex items-center justify-center gap-1.5 sm:gap-2 px-3 sm:px-4 py-2 rounded-xl text-xs font-semibold transition-colors ${
               tab.isActive
                 ? 'bg-[#3457D5] text-white'
                 : 'text-[#69768C] hover:text-[#203454] hover:bg-[#F8FAFD]'
             }`}
           >
-            <Icon className="w-3.5 h-3.5" />
+            <Icon className="w-3.5 h-3.5 shrink-0" />
             <span>{tab.label}</span>
             <span
               className={`px-1.5 py-0.5 rounded-full text-[11px] font-bold tabular-nums ${
@@ -186,39 +186,39 @@ export const ProfilSubNav: React.FC = () => {
     <div
       role="navigation"
       aria-label="Sous-navigation Profil"
-      className="inline-flex flex-wrap items-center gap-1.5 p-1.5 bg-white border border-[#E6ECF5] rounded-2xl shadow-xs"
+      className="flex flex-wrap items-center gap-1.5 p-1.5 bg-white border border-[#E6ECF5] rounded-2xl shadow-xs w-full sm:w-fit"
     >
       <Link
         to="/etudiant/profil"
-        className={`inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-semibold transition-colors ${
+        className={`flex-1 sm:flex-initial min-h-[44px] sm:min-h-[38px] inline-flex items-center justify-center gap-2 px-3.5 py-2 rounded-xl text-xs font-semibold transition-colors ${
           isProfil
             ? 'bg-[#3457D5] text-white'
             : 'text-[#69768C] hover:text-[#203454] hover:bg-[#F8FAFD]'
         }`}
       >
-        <User className="w-3.5 h-3.5" />
+        <User className="w-3.5 h-3.5 shrink-0" />
         <span>Mon profil</span>
       </Link>
       <Link
         to="/etudiant/confidentialite"
-        className={`inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-semibold transition-colors ${
+        className={`flex-1 sm:flex-initial min-h-[44px] sm:min-h-[38px] inline-flex items-center justify-center gap-2 px-3.5 py-2 rounded-xl text-xs font-semibold transition-colors ${
           isConfidentialite
             ? 'bg-[#3457D5] text-white'
             : 'text-[#69768C] hover:text-[#203454] hover:bg-[#F8FAFD]'
         }`}
       >
-        <Settings className="w-3.5 h-3.5" />
+        <Settings className="w-3.5 h-3.5 shrink-0" />
         <span>Confidentialité & Visibilité</span>
       </Link>
       <Link
         to="/etudiant/devenir-partenaire"
-        className={`inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-semibold transition-colors ${
+        className={`w-full sm:w-auto min-h-[44px] sm:min-h-[38px] inline-flex items-center justify-center gap-2 px-3.5 py-2 rounded-xl text-xs font-semibold transition-colors ${
           isDevenirPartenaire
             ? 'bg-[#3457D5] text-white'
             : 'text-[#69768C] hover:text-[#203454] hover:bg-[#F8FAFD]'
         }`}
       >
-        <Building2 className="w-3.5 h-3.5" />
+        <Building2 className="w-3.5 h-3.5 shrink-0" />
         <span>Devenir un organisme partenaire</span>
       </Link>
     </div>
@@ -2361,8 +2361,40 @@ export const StudentEligibilityPage: React.FC = () => {
           </div>
         )}
 
-        {/* Tableau comparatif critère par critère */}
-        <div className="overflow-x-auto">
+        {/* Vue Mobile (< 768px) : Cartes structurées critère par critère sans défilement horizontal */}
+        <div className="md:hidden space-y-2.5">
+          {report.items.map((item) => (
+            <div
+              key={item.id}
+              className="rounded-xl border border-[#E6ECF5] bg-[#F8FAFD]/70 p-3.5 space-y-2 text-xs"
+            >
+              <div className="flex items-start justify-between gap-2">
+                <span className="font-bold text-[#203454]">{item.label}</span>
+                <CriterionStatusText status={item.status} />
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 pt-1.5 border-t border-[#E6ECF5]/80">
+                <div>
+                  <span className="text-[11px] text-[#69768C] block">Demandé :</span>
+                  <span className="font-medium text-[#253047] tabular-nums break-words">
+                    {item.expectedValue}
+                  </span>
+                </div>
+                <div>
+                  <span className="text-[11px] text-[#69768C] block">Ton profil :</span>
+                  <span className="font-semibold text-[#203454] tabular-nums break-words">
+                    {item.studentValue}
+                  </span>
+                </div>
+              </div>
+              <p className="text-[11px] text-[#69768C] leading-relaxed pt-1 border-t border-[#E6ECF5]/60">
+                {item.explanation}
+              </p>
+            </div>
+          ))}
+        </div>
+
+        {/* Vue Tablette & Desktop (>= 768px) : Tableau comparatif critère par critère */}
+        <div className="hidden md:block overflow-x-auto">
           <table className="w-full text-left border-collapse text-xs">
             <thead>
               <tr className="border-b border-[#E6ECF5] bg-[#F8FAFD] text-[#203454]">

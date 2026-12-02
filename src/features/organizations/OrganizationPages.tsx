@@ -1320,7 +1320,49 @@ export const OrganizationInvitationsSentPage: React.FC = () => {
       />
 
       <Panel noPadding>
-        <div className="overflow-x-auto">
+        {/* Vue Mobile (< 768px) : Cartes empilées d'invitations envoyées */}
+        <div className="md:hidden divide-y divide-[#E6ECF5] text-xs">
+          {sentList.map((inv) => (
+            <div key={inv.id} className="p-4 space-y-2">
+              <div className="flex flex-wrap items-start justify-between gap-2">
+                <div className="font-bold text-[#203454]">
+                  {inv.consentToShareDossier
+                    ? inv.studentDisplayName
+                    : `${inv.studentAnonymizedCode} (Anonymisé)`}
+                </div>
+                <span
+                  className={`px-2.5 py-0.5 rounded-full text-[11px] font-semibold ${
+                    inv.status === 'ACCEPTED'
+                      ? 'bg-[#DDF5EB] text-[#14533C]'
+                      : inv.status === 'PENDING'
+                      ? 'bg-[#F5A17B]/25 text-[#9A3412]'
+                      : 'bg-[#FEE2E2] text-[#B91C1C]'
+                  }`}
+                >
+                  {inv.status === 'PENDING'
+                    ? 'En attente de réponse'
+                    : inv.status === 'ACCEPTED'
+                    ? 'Acceptée'
+                    : 'Refusée'}
+                </span>
+              </div>
+              <div className="text-[#203454] font-medium">
+                {inv.scholarshipTitle}
+              </div>
+              <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-[#69768C] pt-1 border-t border-[#E6ECF5]/60">
+                <span className="font-mono tabular-nums">Envoyée le {inv.sentAt}</span>
+                <span>
+                  {inv.consentToShareDossier
+                    ? 'Dossier partagé'
+                    : 'Protégé (Non transmis)'}
+                </span>
+              </div>
+            </div>
+          ))}
+        </div>
+
+        {/* Vue Tablette & Desktop (>= 768px) */}
+        <div className="hidden md:block overflow-x-auto">
           <table className="w-full text-left border-collapse text-xs">
             <thead>
               <tr className="border-b border-[#E6ECF5] bg-[#F8FAFD] text-[#203454]">
@@ -1692,7 +1734,74 @@ export const OrganizationDecisionsPage: React.FC = () => {
       />
 
       <Panel noPadding>
-        <div className="overflow-x-auto">
+        {/* Vue Mobile (< 768px) : Cartes de décisions d'attribution */}
+        <div className="md:hidden divide-y divide-[#E6ECF5] text-xs">
+          {orgApps.map((app) => (
+            <div key={app.id} className="p-4 space-y-3">
+              <div className="flex flex-wrap items-start justify-between gap-2">
+                <div>
+                  <div className="font-bold text-[#203454]">
+                    {app.studentName}
+                  </div>
+                  <div className="text-[11px] text-[#69768C] font-mono">
+                    {app.referenceCode}
+                  </div>
+                </div>
+                <span className="px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-[#F8FAFD] border border-[#E6ECF5] text-[#203454]">
+                  {app.status}
+                </span>
+              </div>
+
+              <div className="space-y-1">
+                <div className="text-[#203454] font-medium">
+                  {app.scholarshipTitle}
+                </div>
+                <div className="font-mono tabular-nums text-[#69768C]">
+                  Moyenne : <strong className="text-[#253047]">{app.studentGradeOut20}/20</strong> · Score jury :{' '}
+                  <strong className="text-[#253047]">{app.evaluatorScoreOut100 ?? 'N/A'}/100</strong>
+                </div>
+              </div>
+
+              <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 pt-2 border-t border-[#E6ECF5]/60">
+                <Button
+                  variant={app.status === 'Retenue' ? 'primary' : 'secondary'}
+                  size="sm"
+                  className="flex-1"
+                  onClick={() =>
+                    updateApplicationStatus(
+                      app.id,
+                      'Retenue',
+                      app.evaluatorNotes,
+                      app.evaluatorScoreOut100,
+                      'Candidature retenue par décision du comité d’attribution.'
+                    )
+                  }
+                >
+                  Retenir (Attribuer)
+                </Button>
+                <Button
+                  variant={app.status === 'Non retenue' ? 'danger' : 'secondary'}
+                  size="sm"
+                  className="flex-1"
+                  onClick={() =>
+                    updateApplicationStatus(
+                      app.id,
+                      'Non retenue',
+                      app.evaluatorNotes,
+                      app.evaluatorScoreOut100,
+                      'Candidature non retenue au regard du quota de places disponibles.'
+                    )
+                  }
+                >
+                  Non retenue
+                </Button>
+              </div>
+            </div>
+          ))}
+        </div>
+
+        {/* Vue Tablette & Desktop (>= 768px) */}
+        <div className="hidden md:block overflow-x-auto">
           <table className="w-full text-left border-collapse text-xs">
             <thead>
               <tr className="border-b border-[#E6ECF5] bg-[#F8FAFD] text-[#203454]">

@@ -32,7 +32,7 @@ export const Button: React.FC<ButtonProps> = ({
   ...props
 }) => {
   const base =
-    'inline-flex items-center justify-center gap-2 font-semibold rounded-xl transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#3457D5] focus-visible:ring-offset-1 disabled:opacity-50 disabled:pointer-events-none whitespace-nowrap shrink-0 cursor-pointer';
+    'inline-flex items-center justify-center gap-2 font-semibold rounded-xl transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#3457D5] focus-visible:ring-offset-1 disabled:opacity-50 disabled:pointer-events-none whitespace-normal sm:whitespace-nowrap text-center shrink-0 cursor-pointer';
 
   const variants: Record<string, string> = {
     primary:
@@ -47,9 +47,9 @@ export const Button: React.FC<ButtonProps> = ({
   };
 
   const sizes: Record<string, string> = {
-    sm: 'px-3.5 py-2 text-xs',
-    md: 'px-4 py-2.5 text-sm',
-    lg: 'px-5 py-3 text-sm',
+    sm: 'min-h-[44px] sm:min-h-[36px] px-3.5 py-2 text-xs',
+    md: 'min-h-[44px] px-4 py-2.5 text-sm',
+    lg: 'min-h-[48px] px-5 py-3 text-sm',
   };
 
   return (
@@ -79,22 +79,22 @@ export const PageHeader: React.FC<PageHeaderProps> = ({
   actions,
 }) => {
   return (
-    <div className="pb-4 mb-6 border-b border-[#E6ECF5] flex flex-col md:flex-row md:items-center justify-between gap-4">
-      <div className="space-y-1 max-w-3xl">
+    <div className="pb-4 mb-6 border-b border-[#E6ECF5] flex flex-col md:flex-row md:items-center justify-between gap-4 min-w-0">
+      <div className="space-y-1 max-w-3xl min-w-0">
         {kicker && (
           <p className="text-[11px] font-semibold uppercase tracking-wider text-[#3457D5]">
             {kicker}
           </p>
         )}
-        <h1 className="text-2xl md:text-3xl font-bold text-[#203454] tracking-tight leading-tight">
+        <h1 className="text-xl sm:text-2xl md:text-3xl font-bold text-[#203454] tracking-tight leading-tight break-words">
           {title}
         </h1>
         {subtitle && (
-          <p className="text-sm text-[#69768C] leading-relaxed">{subtitle}</p>
+          <p className="text-sm text-[#69768C] leading-relaxed break-words">{subtitle}</p>
         )}
       </div>
       {actions && (
-        <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+        <div className="flex flex-wrap items-center gap-2.5 shrink-0 w-full md:w-auto">
           {actions}
         </div>
       )}
@@ -124,22 +124,22 @@ export const Panel: React.FC<PanelProps> = ({
 }) => {
   return (
     <section
-      className={`bg-white border border-[#E6ECF5] rounded-2xl ${className}`}
+      className={`bg-white border border-[#E6ECF5] rounded-2xl min-w-0 ${className}`}
     >
       {(title || headerRight) && (
-        <div className="px-5 py-4 border-b border-[#E6ECF5] flex flex-wrap items-center justify-between gap-3">
-          <div>
+        <div className="px-4 sm:px-5 py-3.5 sm:py-4 border-b border-[#E6ECF5] flex flex-wrap items-center justify-between gap-3">
+          <div className="min-w-0">
             {title && (
-              <h2 className="text-base font-bold text-[#203454]">{title}</h2>
+              <h2 className="text-base font-bold text-[#203454] break-words">{title}</h2>
             )}
             {subtitle && (
-              <p className="text-xs text-[#69768C] mt-0.5">{subtitle}</p>
+              <p className="text-xs text-[#69768C] mt-0.5 break-words">{subtitle}</p>
             )}
           </div>
-          {headerRight && <div className="shrink-0">{headerRight}</div>}
+          {headerRight && <div className="shrink-0 max-w-full">{headerRight}</div>}
         </div>
       )}
-      <div className={noPadding ? '' : 'p-5'}>{children}</div>
+      <div className={noPadding ? '' : 'p-4 sm:p-5'}>{children}</div>
     </section>
   );
 };
@@ -175,11 +175,11 @@ export const AcademicTriptych: React.FC<AcademicTriptychProps> = ({
       }`}
       aria-label="Synthèse des trois niveaux du parcours académique"
     >
-      <div className="pr-2">
+      <div className="pr-2 min-w-0">
         <div className="text-[11px] text-[#69768C] font-semibold uppercase tracking-wide">
           1. Diplôme obtenu
         </div>
-        <div className="text-sm font-bold text-[#203454] mt-0.5">
+        <div className="text-sm font-bold text-[#203454] mt-0.5 break-words">
           {highestDiplomaObtained || 'Non renseigné'}
         </div>
         {highestDiplomaName && !compact && (
@@ -189,11 +189,11 @@ export const AcademicTriptych: React.FC<AcademicTriptychProps> = ({
         )}
       </div>
 
-      <div className="md:pl-4 pr-2 pt-2 md:pt-0">
+      <div className="md:pl-4 pr-2 pt-2 md:pt-0 min-w-0">
         <div className="text-[11px] text-[#69768C] font-semibold uppercase tracking-wide">
           2. Niveau actuel
         </div>
-        <div className="text-sm font-bold text-[#253047] mt-0.5">
+        <div className="text-sm font-bold text-[#253047] mt-0.5 break-words">
           {currentStudyLevel || 'Non renseigné'}
         </div>
         {currentInstitution && !compact && (
@@ -203,11 +203,11 @@ export const AcademicTriptych: React.FC<AcademicTriptychProps> = ({
         )}
       </div>
 
-      <div className="md:pl-4 pt-2 md:pt-0">
+      <div className="md:pl-4 pt-2 md:pt-0 min-w-0">
         <div className="text-[11px] text-[#3457D5] font-semibold uppercase tracking-wide">
           3. Formation visée
         </div>
-        <div className="text-sm font-bold text-[#3457D5] mt-0.5">
+        <div className="text-sm font-bold text-[#3457D5] mt-0.5 break-words">
           {targetStudyLevel || 'Non renseigné'}
         </div>
         {studyDomain && !compact && (
@@ -271,12 +271,12 @@ export const EligibilityVerdictIndicator: React.FC<{
   const Icon = cfg.Icon;
 
   return (
-    <div className="inline-flex flex-col">
+    <div className="inline-flex flex-col max-w-full">
       <div
-        className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold ${cfg.textColor} ${cfg.bgColor} w-fit whitespace-nowrap`}
+        className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold ${cfg.textColor} ${cfg.bgColor} w-fit max-w-full`}
       >
         <Icon className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-        <span>{cfg.label}</span>
+        <span className="truncate">{cfg.label}</span>
       </div>
       {showDescription && (
         <span className="text-xs text-[#69768C] mt-1">{cfg.desc}</span>
@@ -354,7 +354,7 @@ export const CurationReliabilityNote: React.FC<{
 };
 
 /**
- * 8. MODALE ACCESSIBLE DU DESIGN SYSTEM
+ * 8. MODALE ACCESSIBLE DU DESIGN SYSTEM (BOTTOM-SHEET SUR MOBILE, DIALOG SUR TABLETTE/DESKTOP)
  */
 interface ModalProps {
   isOpen: boolean;
@@ -377,33 +377,37 @@ export const Modal: React.FC<ModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-[#203454]/40 p-4 overflow-y-auto"
+      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-[#203454]/45 backdrop-blur-[1px] p-0 sm:p-4 overflow-y-auto"
       role="dialog"
       aria-modal="true"
       aria-labelledby="modal-title"
     >
-      <div className="bg-white border border-[#E6ECF5] rounded-2xl w-full max-w-2xl overflow-hidden">
-        <div className="px-5 py-4 border-b border-[#E6ECF5] flex items-start justify-between gap-4 bg-[#F8FAFD]">
-          <div>
-            <h3 id="modal-title" className="text-lg font-bold text-[#203454]">
+      <div className="bg-white border-t sm:border border-[#E6ECF5] rounded-t-3xl sm:rounded-2xl w-full max-w-2xl overflow-hidden flex flex-col max-h-[88dvh] sm:max-h-[85vh] shadow-xl">
+        {/* Barre d'indicateur bottom-sheet mobile */}
+        <div className="sm:hidden flex justify-center pt-2.5 pb-1 bg-[#F8FAFD]">
+          <div className="w-10 h-1 rounded-full bg-[#CBD5E1]" aria-hidden="true" />
+        </div>
+        <div className="px-4 sm:px-5 py-3.5 sm:py-4 border-b border-[#E6ECF5] flex items-start justify-between gap-3 bg-[#F8FAFD] shrink-0">
+          <div className="min-w-0">
+            <h3 id="modal-title" className="text-base sm:text-lg font-bold text-[#203454] break-words">
               {title}
             </h3>
             {subtitle && (
-              <p className="text-xs text-[#69768C] mt-0.5">{subtitle}</p>
+              <p className="text-xs text-[#69768C] mt-0.5 break-words">{subtitle}</p>
             )}
           </div>
           <button
             type="button"
             onClick={onClose}
             aria-label="Fermer la fenêtre"
-            className="p-1.5 text-[#69768C] hover:text-[#253047] rounded-lg cursor-pointer"
+            className="min-w-[44px] min-h-[44px] -mr-2 -my-1.5 flex items-center justify-center text-[#69768C] hover:text-[#253047] hover:bg-[#E6ECF5]/50 rounded-xl cursor-pointer shrink-0"
           >
-            <X className="w-4 h-4" />
+            <X className="w-5 h-5" />
           </button>
         </div>
-        <div className="p-5 max-h-[75vh] overflow-y-auto">{children}</div>
+        <div className="p-4 sm:p-5 overflow-y-auto flex-1 min-w-0">{children}</div>
         {footer && (
-          <div className="px-5 py-3.5 border-t border-[#E6ECF5] bg-[#F8FAFD] flex items-center justify-end gap-2.5">
+          <div className="px-4 sm:px-5 py-3.5 border-t border-[#E6ECF5] bg-[#F8FAFD] flex flex-wrap items-center justify-end gap-2.5 shrink-0 pb-safe">
             {footer}
           </div>
         )}
@@ -421,9 +425,9 @@ export const PrivacyStatusNotice: React.FC<{
 }> = ({ visible, onManageClick }) => {
   return (
     <div className="bg-white border border-[#E6ECF5] rounded-2xl px-4 py-3 flex flex-wrap items-center justify-between gap-3">
-      <div className="flex items-center gap-2.5 text-xs">
+      <div className="flex items-center gap-2.5 text-xs min-w-0">
         <Lock className="w-4 h-4 text-[#3457D5] shrink-0" />
-        <div>
+        <div className="min-w-0 break-words">
           <span className="font-semibold text-[#253047]">
             Confidentialité du profil :{' '}
           </span>
@@ -442,7 +446,7 @@ export const PrivacyStatusNotice: React.FC<{
         <button
           type="button"
           onClick={onManageClick}
-          className="text-xs font-semibold text-[#3457D5] hover:text-[#203454] cursor-pointer whitespace-nowrap"
+          className="min-h-[44px] sm:min-h-0 px-2 sm:px-0 inline-flex items-center text-xs font-semibold text-[#3457D5] hover:text-[#203454] cursor-pointer whitespace-nowrap"
         >
           Gérer →
         </button>

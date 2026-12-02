@@ -767,11 +767,12 @@ export const WorkspaceLayout: React.FC<{ workspaceRole: UserRole }> = ({
       {/* Colonne principale */}
       <div className="flex-1 md:pl-60 flex flex-col min-w-0">
         {/* Barre supérieure épurée (sans badge Profil privé permanent + Avatar avec menu déroulant) */}
-        <header className="h-14 sm:h-15 bg-white border-b border-[#E6ECF5] px-4 sm:px-8 flex items-center justify-between gap-4 sticky top-0 z-20">
-          <div className="flex items-center gap-2.5 min-w-0">
+        <header className="h-14 sm:h-15 bg-white border-b border-[#E6ECF5] px-3 sm:px-8 flex items-center justify-between gap-2 sm:gap-4 sticky top-0 z-20">
+          <div className="flex items-center gap-2 min-w-0">
             <Link
               to="/"
-              className="md:hidden w-7 h-7 rounded-lg bg-[#3457D5] text-white flex items-center justify-center text-xs font-bold shrink-0"
+              aria-label="Accueil SCHOLARFIND"
+              className="md:hidden w-8 h-8 rounded-lg bg-[#3457D5] text-white flex items-center justify-center text-xs font-bold shrink-0"
             >
               SF
             </Link>
@@ -782,7 +783,7 @@ export const WorkspaceLayout: React.FC<{ workspaceRole: UserRole }> = ({
             </div>
           </div>
 
-          <div className="flex items-center gap-2.5 shrink-0">
+          <div className="flex items-center gap-1.5 sm:gap-2.5 shrink-0">
             {/* Bouton de basculement d'espace lorsque le compte utilisateur dispose des deux permissions (STUDENT + ORGANIZATION) */}
             {hasDualStudentOrgAccess &&
               (workspaceRole === 'STUDENT' || workspaceRole === 'ORGANIZATION') && (
@@ -793,17 +794,17 @@ export const WorkspaceLayout: React.FC<{ workspaceRole: UserRole }> = ({
                       workspaceRole === 'STUDENT' ? 'ORGANIZATION' : 'STUDENT'
                     )
                   }
-                  className="inline-flex items-center gap-1.5 rounded-xl border border-[#3457D5] bg-[#EBF0FF]/70 px-3 py-1.5 text-xs font-bold text-[#3457D5] hover:bg-[#3457D5] hover:text-white transition-colors cursor-pointer"
+                  className="inline-flex items-center gap-1.5 min-h-[40px] sm:min-h-[38px] rounded-xl border border-[#3457D5] bg-[#EBF0FF]/70 px-2.5 sm:px-3 py-1.5 text-xs font-bold text-[#3457D5] hover:bg-[#3457D5] hover:text-white transition-colors cursor-pointer"
                   data-testid="header-workspace-switcher-btn"
                 >
-                  <Repeat className="w-3.5 h-3.5" />
+                  <Repeat className="w-3.5 h-3.5 shrink-0" />
                   <span className="hidden sm:inline">
                     {workspaceRole === 'STUDENT'
                       ? 'Basculer vers Espace Organisme'
                       : 'Basculer vers Espace Étudiant'}
                   </span>
                   <span className="sm:hidden">
-                    {workspaceRole === 'STUDENT' ? 'Espace Org.' : 'Espace Étu.'}
+                    {workspaceRole === 'STUDENT' ? 'Org.' : 'Étu.'}
                   </span>
                 </button>
               )}
@@ -812,18 +813,18 @@ export const WorkspaceLayout: React.FC<{ workspaceRole: UserRole }> = ({
               <Link
                 to="/etudiant/notifications"
                 aria-label="Notifications"
-                className="relative p-2 rounded-full bg-[#F8FAFD] border border-[#E6ECF5] text-[#253047] hover:text-[#3457D5]"
+                className="relative min-w-[40px] min-h-[40px] sm:min-w-[38px] sm:min-h-[38px] flex items-center justify-center rounded-full bg-[#F8FAFD] border border-[#E6ECF5] text-[#253047] hover:text-[#3457D5]"
               >
                 <Bell className="w-4 h-4" />
                 {studentUnreadNotifs > 0 && (
-                  <span className="w-2 h-2 rounded-full bg-[#F5A17B] absolute top-1.5 right-1.5" />
+                  <span className="w-2 h-2 rounded-full bg-[#F5A17B] absolute top-2 right-2" />
                 )}
               </Link>
             )}
 
             {workspaceRole === 'ORGANIZATION' && (
               <span
-                className={`hidden sm:inline-flex items-center gap-1.5 text-xs px-3 py-1 rounded-full font-semibold ${
+                className={`hidden lg:inline-flex items-center gap-1.5 text-xs px-3 py-1 rounded-full font-semibold ${
                   currentOrganization.isVerified
                     ? 'bg-[#DDF5EB] text-[#14533C]'
                     : 'bg-[#F5A17B]/25 text-[#9A3412]'
@@ -835,18 +836,19 @@ export const WorkspaceLayout: React.FC<{ workspaceRole: UserRole }> = ({
               </span>
             )}
 
-            {/* Bouton mobile uniquement pour le menu de démonstration */}
+            {/* Bouton mobile pour ouvrir le tiroir complet de navigation + menu de démonstration */}
             <button
               type="button"
               onClick={() => setMobileMenuOpen(!mobileMenuOpen)}
-              aria-label="Menu démonstration"
-              className="md:hidden px-2.5 py-1.5 rounded-lg border border-[#E6ECF5] bg-[#F8FAFD] text-xs font-medium text-[#69768C] flex items-center gap-1"
+              aria-label="Menu navigation et démonstration"
+              aria-expanded={mobileMenuOpen}
+              className="md:hidden min-h-[40px] px-2.5 py-1.5 rounded-xl border border-[#E6ECF5] bg-[#F8FAFD] text-xs font-semibold text-[#203454] flex items-center gap-1 cursor-pointer"
             >
-              <span>Démo</span>
+              <span>Menu</span>
               {mobileMenuOpen ? (
-                <X className="w-3.5 h-3.5" />
+                <X className="w-3.5 h-3.5 text-[#3457D5]" />
               ) : (
-                <ChevronDown className="w-3.5 h-3.5" />
+                <ChevronDown className="w-3.5 h-3.5 text-[#69768C]" />
               )}
             </button>
 
@@ -857,7 +859,7 @@ export const WorkspaceLayout: React.FC<{ workspaceRole: UserRole }> = ({
                 onClick={() => setAvatarDropdownOpen(!avatarDropdownOpen)}
                 aria-label="Menu de mon profil"
                 aria-expanded={avatarDropdownOpen}
-                className="flex items-center gap-2 p-1 pr-2.5 rounded-full bg-[#F8FAFD] hover:bg-[#E6ECF5]/60 border border-[#E6ECF5] transition-colors cursor-pointer"
+                className="flex items-center gap-1.5 sm:gap-2 min-h-[40px] p-1 pr-2 sm:pr-2.5 rounded-full bg-[#F8FAFD] hover:bg-[#E6ECF5]/60 border border-[#E6ECF5] transition-colors cursor-pointer"
               >
                 <span className="w-7 h-7 rounded-full bg-[#3457D5] text-white text-xs font-bold flex items-center justify-center shrink-0">
                   {roleLabels[workspaceRole].initials}
@@ -873,7 +875,7 @@ export const WorkspaceLayout: React.FC<{ workspaceRole: UserRole }> = ({
               {avatarDropdownOpen && (
                 <div
                   role="menu"
-                  className="absolute right-0 mt-2 w-64 bg-white border border-[#E6ECF5] rounded-2xl p-2 shadow-sm z-40 space-y-1"
+                  className="absolute right-0 mt-2 w-64 bg-white border border-[#E6ECF5] rounded-2xl p-2 shadow-lg z-40 space-y-1"
                 >
                   <div className="px-3 py-2 border-b border-[#E6ECF5] mb-1">
                     <div className="text-xs font-bold text-[#203454] truncate">
@@ -894,7 +896,7 @@ export const WorkspaceLayout: React.FC<{ workspaceRole: UserRole }> = ({
                           type="button"
                           role="menuitem"
                           onClick={() => handleAuthorizedWorkspaceSwitch('STUDENT')}
-                          className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-bold text-[#3457D5] bg-[#EBF0FF]/70 hover:bg-[#EBF0FF] transition-colors cursor-pointer text-left"
+                          className="w-full min-h-[44px] sm:min-h-0 flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-bold text-[#3457D5] bg-[#EBF0FF]/70 hover:bg-[#EBF0FF] transition-colors cursor-pointer text-left"
                         >
                           <Repeat className="w-4 h-4 shrink-0" />
                           <span>Basculer vers l’Espace Étudiant</span>
@@ -917,7 +919,7 @@ export const WorkspaceLayout: React.FC<{ workspaceRole: UserRole }> = ({
                                   mem.organizationId
                                 )
                               }
-                              className={`w-full flex items-center justify-between gap-2 px-3 py-2 rounded-xl text-xs font-bold transition-colors cursor-pointer text-left ${
+                              className={`w-full min-h-[44px] sm:min-h-0 flex items-center justify-between gap-2 px-3 py-2 rounded-xl text-xs font-bold transition-colors cursor-pointer text-left ${
                                 isCurrentOrg
                                   ? 'bg-[#14533C] text-white'
                                   : 'text-[#14533C] bg-[#DDF5EB]/60 hover:bg-[#DDF5EB]'
@@ -952,7 +954,7 @@ export const WorkspaceLayout: React.FC<{ workspaceRole: UserRole }> = ({
                                 : 'STUDENT'
                             )
                           }
-                          className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-bold text-[#14533C] bg-[#DDF5EB]/60 hover:bg-[#DDF5EB] transition-colors cursor-pointer text-left"
+                          className="w-full min-h-[44px] sm:min-h-0 flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-bold text-[#14533C] bg-[#DDF5EB]/60 hover:bg-[#DDF5EB] transition-colors cursor-pointer text-left"
                         >
                           <Repeat className="w-4 h-4 shrink-0" />
                           <span>
@@ -970,7 +972,7 @@ export const WorkspaceLayout: React.FC<{ workspaceRole: UserRole }> = ({
                       <Link
                         to="/etudiant/profil"
                         role="menuitem"
-                        className="flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-medium text-[#253047] hover:bg-[#F8FAFD] hover:text-[#3457D5] transition-colors"
+                        className="flex items-center gap-2.5 min-h-[44px] sm:min-h-0 px-3 py-2 rounded-xl text-xs font-medium text-[#253047] hover:bg-[#F8FAFD] hover:text-[#3457D5] transition-colors"
                       >
                         <User className="w-4 h-4 text-[#3457D5]" />
                         <span>Mon profil</span>
@@ -978,7 +980,7 @@ export const WorkspaceLayout: React.FC<{ workspaceRole: UserRole }> = ({
                       <Link
                         to="/etudiant/profil?mode=edit&step=4"
                         role="menuitem"
-                        className="flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-medium text-[#253047] hover:bg-[#F8FAFD] hover:text-[#3457D5] transition-colors"
+                        className="flex items-center gap-2.5 min-h-[44px] sm:min-h-0 px-3 py-2 rounded-xl text-xs font-medium text-[#253047] hover:bg-[#F8FAFD] hover:text-[#3457D5] transition-colors"
                       >
                         <SlidersHorizontal className="w-4 h-4 text-[#69768C]" />
                         <span>Mes préférences</span>
@@ -986,7 +988,7 @@ export const WorkspaceLayout: React.FC<{ workspaceRole: UserRole }> = ({
                       <Link
                         to="/etudiant/confidentialite"
                         role="menuitem"
-                        className="flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-medium text-[#253047] hover:bg-[#F8FAFD] hover:text-[#3457D5] transition-colors"
+                        className="flex items-center gap-2.5 min-h-[44px] sm:min-h-0 px-3 py-2 rounded-xl text-xs font-medium text-[#253047] hover:bg-[#F8FAFD] hover:text-[#3457D5] transition-colors"
                       >
                         <Settings className="w-4 h-4 text-[#69768C]" />
                         <span>Confidentialité & Visibilité</span>
@@ -994,7 +996,7 @@ export const WorkspaceLayout: React.FC<{ workspaceRole: UserRole }> = ({
                       <Link
                         to="/etudiant/devenir-partenaire"
                         role="menuitem"
-                        className="flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-semibold text-[#3457D5] hover:bg-[#EBF0FF]/50 transition-colors"
+                        className="flex items-center gap-2.5 min-h-[44px] sm:min-h-0 px-3 py-2 rounded-xl text-xs font-semibold text-[#3457D5] hover:bg-[#EBF0FF]/50 transition-colors"
                       >
                         <Building2 className="w-4 h-4 text-[#3457D5]" />
                         <span>Devenir un organisme partenaire</span>
@@ -1005,7 +1007,7 @@ export const WorkspaceLayout: React.FC<{ workspaceRole: UserRole }> = ({
                       <Link
                         to="/organisme/profil"
                         role="menuitem"
-                        className="flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-medium text-[#253047] hover:bg-[#F8FAFD] hover:text-[#3457D5] transition-colors"
+                        className="flex items-center gap-2.5 min-h-[44px] sm:min-h-0 px-3 py-2 rounded-xl text-xs font-medium text-[#253047] hover:bg-[#F8FAFD] hover:text-[#3457D5] transition-colors"
                       >
                         <Building2 className="w-4 h-4 text-[#3457D5]" />
                         <span>Profil organisme</span>
@@ -1013,7 +1015,7 @@ export const WorkspaceLayout: React.FC<{ workspaceRole: UserRole }> = ({
                       <Link
                         to="/organisme/abonnement"
                         role="menuitem"
-                        className="flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-medium text-[#253047] hover:bg-[#F8FAFD] hover:text-[#3457D5] transition-colors"
+                        className="flex items-center gap-2.5 min-h-[44px] sm:min-h-0 px-3 py-2 rounded-xl text-xs font-medium text-[#253047] hover:bg-[#F8FAFD] hover:text-[#3457D5] transition-colors"
                       >
                         <CreditCard className="w-4 h-4 text-[#69768C]" />
                         <span>Abonnements & facturation</span>
@@ -1026,7 +1028,7 @@ export const WorkspaceLayout: React.FC<{ workspaceRole: UserRole }> = ({
                       type="button"
                       onClick={handleLogout}
                       role="menuitem"
-                      className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-medium text-[#B42318] hover:bg-[#B42318]/10 transition-colors cursor-pointer text-left"
+                      className="w-full min-h-[44px] sm:min-h-0 flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-medium text-[#B42318] hover:bg-[#B42318]/10 transition-colors cursor-pointer text-left"
                     >
                       <LogOut className="w-4 h-4" />
                       <span>Déconnexion</span>
@@ -1038,88 +1040,205 @@ export const WorkspaceLayout: React.FC<{ workspaceRole: UserRole }> = ({
           </div>
         </header>
 
-        {/* Tiroir mobile réservé au changement de profil/espace démo */}
+        {/* Tiroir mobile complet : toutes les routes de l'espace actif + bascule d'espace + menu démonstration */}
         {mobileMenuOpen && (
-          <div className="md:hidden bg-white border-b border-[#E6ECF5] px-4 py-3.5 space-y-3 z-30">
-            <div className="text-[11px] font-semibold uppercase tracking-wider text-[#69768C]">
-              Menu démonstration
+          <div className="md:hidden bg-white border-b border-[#E6ECF5] px-4 py-4 space-y-4 z-30 shadow-md max-h-[80dvh] overflow-y-auto">
+            {/* Bascule d'espace rapide (Étudiant <-> Organisme) si compte multi-rôle */}
+            {hasDualStudentOrgAccess &&
+              (workspaceRole === 'STUDENT' || workspaceRole === 'ORGANIZATION') && (
+                <div className="pb-3 border-b border-[#E6ECF5]">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      handleAuthorizedWorkspaceSwitch(
+                        workspaceRole === 'STUDENT' ? 'ORGANIZATION' : 'STUDENT'
+                      )
+                    }
+                    className="w-full min-h-[44px] flex items-center justify-center gap-2 rounded-xl border border-[#3457D5] bg-[#EBF0FF] px-3.5 py-2.5 text-xs font-bold text-[#3457D5]"
+                  >
+                    <Repeat className="w-4 h-4 shrink-0" />
+                    <span>
+                      {workspaceRole === 'STUDENT'
+                        ? 'Basculer vers l’Espace Organisme'
+                        : 'Basculer vers l’Espace Étudiant'}
+                    </span>
+                  </button>
+                </div>
+              )}
+
+            {/* Navigation complète de l'espace courant (accès à 100% des pages sur mobile) */}
+            <div className="space-y-3">
+              {sections.map((sec) => (
+                <div key={sec.sectionTitle}>
+                  <div className="text-[11px] font-semibold uppercase tracking-wider text-[#69768C] mb-1.5">
+                    {sec.sectionTitle}
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-1">
+                    {sec.items.map((item) => {
+                      const Icon = item.icon;
+                      const active = isNavItemActive(item);
+                      return (
+                        <Link
+                          key={item.to}
+                          to={item.to}
+                          onClick={() => setMobileMenuOpen(false)}
+                          className={`min-h-[44px] flex items-center justify-between px-3 py-2 rounded-xl text-xs font-medium transition-colors ${
+                            active
+                              ? 'bg-[#3457D5] text-white font-semibold'
+                              : 'text-[#253047] bg-[#F8FAFD] hover:bg-[#EBF0FF]/60'
+                          }`}
+                        >
+                          <span className="flex items-center gap-2.5 truncate">
+                            <Icon className="w-4 h-4 shrink-0" aria-hidden="true" />
+                            <span className="truncate">{item.label}</span>
+                          </span>
+                          {item.badgeCount !== undefined && item.badgeCount > 0 && (
+                            <span
+                              className={`ml-2 text-[11px] font-semibold px-2 py-0.5 rounded-full ${
+                                active
+                                  ? 'bg-white text-[#3457D5]'
+                                  : 'bg-[#F5A17B]/20 text-[#203454]'
+                              }`}
+                            >
+                              {item.badgeCount}
+                            </span>
+                          )}
+                        </Link>
+                      );
+                    })}
+                  </div>
+                </div>
+              ))}
             </div>
-            {workspaceRole === 'STUDENT' && (
-              <div>
-                <label
-                  htmlFor="mobile-demo-student"
-                  className="block text-[11px] text-[#69768C] mb-1"
-                >
-                  Profil étudiant actif :
-                </label>
-                <select
-                  id="mobile-demo-student"
-                  value={currentUser.id}
-                  onChange={(e) => switchDemoUser(e.target.value)}
-                  className="w-full text-xs bg-[#F8FAFD] border border-[#E6ECF5] rounded-lg px-2.5 py-2 text-[#253047]"
-                >
-                  {users
-                    .filter((u) => u.role === 'STUDENT')
-                    .map((u) => (
-                      <option key={u.id} value={u.id}>
-                        {u.fullName}
-                      </option>
-                    ))}
-                </select>
+
+            {/* Section Démonstration */}
+            <div className="pt-3 border-t border-[#E6ECF5] space-y-3">
+              <div className="text-[11px] font-semibold uppercase tracking-wider text-[#69768C]">
+                Menu démonstration
               </div>
-            )}
-            <div className="grid grid-cols-2 gap-1.5">
+              {workspaceRole === 'STUDENT' && (
+                <div>
+                  <label
+                    htmlFor="mobile-demo-student"
+                    className="block text-[11px] text-[#69768C] mb-1"
+                  >
+                    Profil étudiant actif :
+                  </label>
+                  <select
+                    id="mobile-demo-student"
+                    value={currentUser.id}
+                    onChange={(e) => switchDemoUser(e.target.value)}
+                    className="w-full min-h-[44px] text-xs bg-[#F8FAFD] border border-[#E6ECF5] rounded-xl px-3 py-2 text-[#253047]"
+                  >
+                    {users
+                      .filter(
+                        (u) =>
+                          u.role === 'STUDENT' ||
+                          u.grantedRoles?.includes('STUDENT')
+                      )
+                      .map((u) => (
+                        <option key={u.id} value={u.id}>
+                          {u.fullName}
+                        </option>
+                      ))}
+                  </select>
+                </div>
+              )}
+              {workspaceRole === 'ORGANIZATION' && (
+                <div>
+                  <label
+                    htmlFor="mobile-demo-org"
+                    className="block text-[11px] text-[#69768C] mb-1"
+                  >
+                    Organisme actif :
+                  </label>
+                  <select
+                    id="mobile-demo-org"
+                    value={currentUser.id}
+                    onChange={(e) => switchDemoUser(e.target.value)}
+                    className="w-full min-h-[44px] text-xs bg-[#F8FAFD] border border-[#E6ECF5] rounded-xl px-3 py-2 text-[#253047]"
+                  >
+                    {users
+                      .filter(
+                        (u) =>
+                          u.role === 'ORGANIZATION' ||
+                          u.grantedRoles?.includes('ORGANIZATION')
+                      )
+                      .map((u) => (
+                        <option key={u.id} value={u.id}>
+                          {u.fullName}
+                        </option>
+                      ))}
+                  </select>
+                </div>
+              )}
+              <div className="grid grid-cols-2 gap-1.5">
+                <button
+                  type="button"
+                  onClick={() =>
+                    handleRoleSwitch('STUDENT', '/etudiant/tableau-de-bord')
+                  }
+                  className={`min-h-[44px] px-3 py-2 text-xs font-medium rounded-xl border cursor-pointer ${
+                    workspaceRole === 'STUDENT'
+                      ? 'bg-[#3457D5] text-white border-[#3457D5]'
+                      : 'border-[#E6ECF5] bg-[#F8FAFD] text-[#253047]'
+                  }`}
+                >
+                  Étudiant
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    handleRoleSwitch(
+                      'ORGANIZATION',
+                      '/organisme/tableau-de-bord'
+                    )
+                  }
+                  className={`min-h-[44px] px-3 py-2 text-xs font-medium rounded-xl border cursor-pointer ${
+                    workspaceRole === 'ORGANIZATION'
+                      ? 'bg-[#3457D5] text-white border-[#3457D5]'
+                      : 'border-[#E6ECF5] bg-[#F8FAFD] text-[#253047]'
+                  }`}
+                >
+                  Organisme
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    handleRoleSwitch('CURATOR', '/curateur/tableau-de-bord')
+                  }
+                  className={`min-h-[44px] px-3 py-2 text-xs font-medium rounded-xl border cursor-pointer ${
+                    workspaceRole === 'CURATOR'
+                      ? 'bg-[#3457D5] text-white border-[#3457D5]'
+                      : 'border-[#E6ECF5] bg-[#F8FAFD] text-[#253047]'
+                  }`}
+                >
+                  Curateur
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    handleRoleSwitch('ADMIN', '/admin/tableau-de-bord')
+                  }
+                  className={`min-h-[44px] px-3 py-2 text-xs font-medium rounded-xl border cursor-pointer ${
+                    workspaceRole === 'ADMIN'
+                      ? 'bg-[#3457D5] text-white border-[#3457D5]'
+                      : 'border-[#E6ECF5] bg-[#F8FAFD] text-[#253047]'
+                  }`}
+                >
+                  Admin
+                </button>
+              </div>
               <button
                 type="button"
-                onClick={() =>
-                  handleRoleSwitch('STUDENT', '/etudiant/tableau-de-bord')
-                }
-                className={`px-2.5 py-1.5 text-xs font-medium rounded-lg border ${
-                  workspaceRole === 'STUDENT'
-                    ? 'bg-[#3457D5] text-white border-[#3457D5]'
-                    : 'border-[#E6ECF5] bg-[#F8FAFD] text-[#253047]'
-                }`}
+                onClick={() => {
+                  resetDemoData();
+                  setMobileMenuOpen(false);
+                }}
+                className="w-full min-h-[44px] flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-medium text-[#69768C] hover:text-[#253047] bg-[#F8FAFD] border border-[#E6ECF5] rounded-xl cursor-pointer"
               >
-                Étudiant
-              </button>
-              <button
-                type="button"
-                onClick={() =>
-                  handleRoleSwitch('ORGANIZATION', '/organisme/tableau-de-bord')
-                }
-                className={`px-2.5 py-1.5 text-xs font-medium rounded-lg border ${
-                  workspaceRole === 'ORGANIZATION'
-                    ? 'bg-[#3457D5] text-white border-[#3457D5]'
-                    : 'border-[#E6ECF5] bg-[#F8FAFD] text-[#253047]'
-                }`}
-              >
-                Organisme
-              </button>
-              <button
-                type="button"
-                onClick={() =>
-                  handleRoleSwitch('CURATOR', '/curateur/tableau-de-bord')
-                }
-                className={`px-2.5 py-1.5 text-xs font-medium rounded-lg border ${
-                  workspaceRole === 'CURATOR'
-                    ? 'bg-[#3457D5] text-white border-[#3457D5]'
-                    : 'border-[#E6ECF5] bg-[#F8FAFD] text-[#253047]'
-                }`}
-              >
-                Curateur
-              </button>
-              <button
-                type="button"
-                onClick={() =>
-                  handleRoleSwitch('ADMIN', '/admin/tableau-de-bord')
-                }
-                className={`px-2.5 py-1.5 text-xs font-medium rounded-lg border ${
-                  workspaceRole === 'ADMIN'
-                    ? 'bg-[#3457D5] text-white border-[#3457D5]'
-                    : 'border-[#E6ECF5] bg-[#F8FAFD] text-[#253047]'
-                }`}
-              >
-                Admin
+                <RotateCcw className="w-3.5 h-3.5" />
+                Réinitialiser la démo
               </button>
             </div>
           </div>
@@ -1130,21 +1249,21 @@ export const WorkspaceLayout: React.FC<{ workspaceRole: UserRole }> = ({
           <div
             role="status"
             aria-live="polite"
-            className="fixed bottom-16 md:bottom-5 right-5 z-50 bg-[#203454] text-white px-4 py-3 rounded-xl text-xs font-medium max-w-md shadow-sm"
+            className="fixed bottom-20 md:bottom-5 left-4 right-4 sm:left-auto sm:right-5 z-50 bg-[#203454] text-white px-4 py-3 rounded-xl text-xs font-medium max-w-md shadow-md"
           >
             {toastMessage}
           </div>
         )}
 
         {/* Contenu principal exploitant pleinement l'espace horizontal */}
-        <main className="flex-1 p-4 sm:p-6 lg:p-8 pb-24 md:pb-10 max-w-7xl w-full mx-auto">
+        <main className="flex-1 p-3.5 sm:p-6 lg:p-8 pb-24 md:pb-10 max-w-7xl w-full mx-auto min-w-0">
           <Outlet />
         </main>
 
         {/* Navigation inférieure Mobile-First uniquement sur smartphone (< 768px) */}
         <nav
           aria-label="Navigation rapide mobile"
-          className="md:hidden fixed bottom-0 inset-x-0 bg-white border-t border-[#E6ECF5] px-1.5 py-1.5 flex items-center justify-around z-30"
+          className="md:hidden fixed bottom-0 inset-x-0 bg-white border-t border-[#E6ECF5] px-1 pt-1.5 pb-safe grid grid-cols-5 gap-0.5 z-30 shadow-[0_-2px_10px_rgba(32,52,84,0.04)]"
         >
           {mobileBottomItems.map((navItem) => {
             const Icon = navItem.icon;
@@ -1153,14 +1272,14 @@ export const WorkspaceLayout: React.FC<{ workspaceRole: UserRole }> = ({
               <Link
                 key={navItem.to}
                 to={navItem.to}
-                className={`flex flex-col items-center justify-center gap-0.5 min-w-[56px] min-h-[44px] px-2 py-1 rounded-xl text-[11px] font-medium transition-colors ${
+                className={`flex flex-col items-center justify-center gap-0.5 min-w-0 min-h-[48px] px-1 py-1 rounded-xl text-[10px] sm:text-[11px] font-medium transition-colors ${
                   active
                     ? 'text-[#3457D5] bg-[#3457D5]/10 font-semibold'
-                    : 'text-[#69768C]'
+                    : 'text-[#69768C] hover:text-[#203454]'
                 }`}
               >
-                <Icon className="w-4 h-4" />
-                <span>{navItem.label}</span>
+                <Icon className="w-4 h-4 shrink-0" />
+                <span className="truncate max-w-full">{navItem.label}</span>
               </Link>
             );
           })}

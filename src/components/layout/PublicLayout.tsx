@@ -116,13 +116,13 @@ export const PublicLayout: React.FC = () => {
     <div className="min-h-screen flex flex-col bg-[#F8FAFD] text-[#253047]">
       {/* En-tête public moderne et épuré */}
       <header className="bg-white border-b border-[#E6ECF5] sticky top-0 z-30">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-3 lg:gap-6">
+        <div className="max-w-7xl mx-auto px-3 sm:px-6 h-16 flex items-center justify-between gap-2 sm:gap-3 lg:gap-6">
           {/* Marque */}
           <Link
             to="/"
-            className="text-base font-bold text-[#203454] tracking-tight flex items-center gap-2.5 whitespace-nowrap shrink-0"
+            className="text-sm sm:text-base font-bold text-[#203454] tracking-tight flex items-center gap-2 whitespace-nowrap shrink-0 min-h-[44px]"
           >
-            <span className="w-8 h-8 rounded-xl bg-[#3457D5] text-white flex items-center justify-center text-xs font-bold">
+            <span className="w-8 h-8 rounded-xl bg-[#3457D5] text-white flex items-center justify-center text-xs font-bold shrink-0">
               SF
             </span>
             <span>SCHOLARFIND</span>
@@ -186,19 +186,20 @@ export const PublicLayout: React.FC = () => {
           </nav>
 
           {/* Actions à droite : Menu démo discret + Avatar étudiant connecté OU Connexion / Inscription */}
-          <div className="flex items-center gap-2.5 shrink-0 relative">
+          <div className="flex items-center gap-1.5 sm:gap-2.5 shrink-0 relative">
             <div className="relative" ref={demoRef}>
               <button
                 type="button"
                 onClick={() => setDemoDropdownOpen(!demoDropdownOpen)}
-                className="px-3 py-2 text-xs font-medium text-[#69768C] hover:text-[#203454] bg-[#F8FAFD] border border-[#E6ECF5] rounded-xl inline-flex items-center gap-1.5 cursor-pointer"
+                className="min-h-[44px] sm:min-h-[38px] px-2.5 sm:px-3 py-2 text-xs font-medium text-[#69768C] hover:text-[#203454] bg-[#F8FAFD] border border-[#E6ECF5] rounded-xl inline-flex items-center gap-1 cursor-pointer"
               >
-                <span>Espaces démo</span>
-                <ChevronDown className="w-3.5 h-3.5" />
+                <span className="hidden sm:inline">Espaces démo</span>
+                <span className="sm:hidden">Démo</span>
+                <ChevronDown className="w-3.5 h-3.5 shrink-0" />
               </button>
 
               {demoDropdownOpen && (
-                <div className="absolute right-0 mt-2 w-52 bg-white border border-[#E6ECF5] rounded-2xl p-2 shadow-sm z-40 space-y-1">
+                <div className="absolute right-0 mt-2 w-56 bg-white border border-[#E6ECF5] rounded-2xl p-2 shadow-lg z-40 space-y-1">
                   <div className="px-2.5 py-1 text-[11px] font-semibold text-[#69768C] uppercase tracking-wider">
                     Changer d’espace
                   </div>
@@ -210,7 +211,7 @@ export const PublicLayout: React.FC = () => {
                         '/etudiant/tableau-de-bord'
                       )
                     }
-                    className={`w-full text-left px-3 py-2 rounded-xl text-xs font-medium cursor-pointer ${
+                    className={`w-full min-h-[44px] sm:min-h-0 text-left px-3 py-2 rounded-xl text-xs font-medium cursor-pointer flex items-center ${
                       isAuthenticated && currentUser.role === 'STUDENT'
                         ? 'bg-[#3457D5] text-white'
                         : 'text-[#253047] hover:bg-[#F8FAFD]'
@@ -226,7 +227,7 @@ export const PublicLayout: React.FC = () => {
                         '/organisme/tableau-de-bord'
                       )
                     }
-                    className={`w-full text-left px-3 py-2 rounded-xl text-xs font-medium cursor-pointer ${
+                    className={`w-full min-h-[44px] sm:min-h-0 text-left px-3 py-2 rounded-xl text-xs font-medium cursor-pointer flex items-center ${
                       isAuthenticated && currentUser.role === 'ORGANIZATION'
                         ? 'bg-[#3457D5] text-white'
                         : 'text-[#253047] hover:bg-[#F8FAFD]'
@@ -242,7 +243,7 @@ export const PublicLayout: React.FC = () => {
                         '/curateur/tableau-de-bord'
                       )
                     }
-                    className={`w-full text-left px-3 py-2 rounded-xl text-xs font-medium cursor-pointer ${
+                    className={`w-full min-h-[44px] sm:min-h-0 text-left px-3 py-2 rounded-xl text-xs font-medium cursor-pointer flex items-center ${
                       isAuthenticated && currentUser.role === 'CURATOR'
                         ? 'bg-[#3457D5] text-white'
                         : 'text-[#253047] hover:bg-[#F8FAFD]'
@@ -255,7 +256,7 @@ export const PublicLayout: React.FC = () => {
                     onClick={() =>
                       handleQuickRoleEnter('ADMIN', '/admin/tableau-de-bord')
                     }
-                    className={`w-full text-left px-3 py-2 rounded-xl text-xs font-medium cursor-pointer ${
+                    className={`w-full min-h-[44px] sm:min-h-0 text-left px-3 py-2 rounded-xl text-xs font-medium cursor-pointer flex items-center ${
                       isAuthenticated && currentUser.role === 'ADMIN'
                         ? 'bg-[#3457D5] text-white'
                         : 'text-[#253047] hover:bg-[#F8FAFD]'
@@ -271,7 +272,7 @@ export const PublicLayout: React.FC = () => {
               <div className="flex items-center gap-2">
                 <Link
                   to="/etudiant/tableau-de-bord"
-                  className="hidden sm:inline-flex px-3.5 py-2 text-xs font-semibold text-[#3457D5] bg-[#3457D5]/10 hover:bg-[#3457D5] hover:text-white rounded-xl transition-colors whitespace-nowrap shrink-0"
+                  className="hidden sm:inline-flex items-center min-h-[38px] px-3.5 py-2 text-xs font-semibold text-[#3457D5] bg-[#3457D5]/10 hover:bg-[#3457D5] hover:text-white rounded-xl transition-colors whitespace-nowrap shrink-0"
                 >
                   Mon espace
                 </Link>
@@ -283,7 +284,7 @@ export const PublicLayout: React.FC = () => {
                     onClick={() => setAvatarDropdownOpen(!avatarDropdownOpen)}
                     aria-label="Menu de mon profil"
                     aria-expanded={avatarDropdownOpen}
-                    className="flex items-center gap-2 p-1 pr-2.5 rounded-full bg-[#F8FAFD] hover:bg-[#E6ECF5]/60 border border-[#E6ECF5] transition-colors cursor-pointer"
+                    className="flex items-center gap-1.5 sm:gap-2 min-h-[44px] p-1 pr-2 sm:pr-2.5 rounded-full bg-[#F8FAFD] hover:bg-[#E6ECF5]/60 border border-[#E6ECF5] transition-colors cursor-pointer"
                   >
                     <span className="w-8 h-8 rounded-full bg-[#3457D5] text-white text-xs font-bold flex items-center justify-center shrink-0">
                       {studentInitials}
@@ -297,7 +298,7 @@ export const PublicLayout: React.FC = () => {
                   {avatarDropdownOpen && (
                     <div
                       role="menu"
-                      className="absolute right-0 mt-2 w-56 bg-white border border-[#E6ECF5] rounded-2xl p-2 shadow-sm z-40 space-y-1"
+                      className="absolute right-0 mt-2 w-60 bg-white border border-[#E6ECF5] rounded-2xl p-2 shadow-lg z-40 space-y-1"
                     >
                       <div className="px-3 py-2 border-b border-[#E6ECF5] mb-1">
                         <div className="text-xs font-bold text-[#203454] truncate">
@@ -311,7 +312,7 @@ export const PublicLayout: React.FC = () => {
                       <Link
                         to="/etudiant/profil"
                         role="menuitem"
-                        className="flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-medium text-[#253047] hover:bg-[#F8FAFD] hover:text-[#3457D5] transition-colors"
+                        className="flex items-center gap-2.5 min-h-[44px] sm:min-h-0 px-3 py-2 rounded-xl text-xs font-medium text-[#253047] hover:bg-[#F8FAFD] hover:text-[#3457D5] transition-colors"
                       >
                         <User className="w-4 h-4 text-[#3457D5]" />
                         <span>Mon profil</span>
@@ -320,7 +321,7 @@ export const PublicLayout: React.FC = () => {
                       <Link
                         to="/etudiant/profil?mode=edit&step=4"
                         role="menuitem"
-                        className="flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-medium text-[#253047] hover:bg-[#F8FAFD] hover:text-[#3457D5] transition-colors"
+                        className="flex items-center gap-2.5 min-h-[44px] sm:min-h-0 px-3 py-2 rounded-xl text-xs font-medium text-[#253047] hover:bg-[#F8FAFD] hover:text-[#3457D5] transition-colors"
                       >
                         <SlidersHorizontal className="w-4 h-4 text-[#69768C]" />
                         <span>Mes préférences</span>
@@ -329,7 +330,7 @@ export const PublicLayout: React.FC = () => {
                       <Link
                         to="/etudiant/confidentialite"
                         role="menuitem"
-                        className="flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-medium text-[#253047] hover:bg-[#F8FAFD] hover:text-[#3457D5] transition-colors"
+                        className="flex items-center gap-2.5 min-h-[44px] sm:min-h-0 px-3 py-2 rounded-xl text-xs font-medium text-[#253047] hover:bg-[#F8FAFD] hover:text-[#3457D5] transition-colors"
                       >
                         <Settings className="w-4 h-4 text-[#69768C]" />
                         <span>Paramètres</span>
@@ -340,7 +341,7 @@ export const PublicLayout: React.FC = () => {
                           type="button"
                           onClick={handleLogout}
                           role="menuitem"
-                          className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-medium text-[#B42318] hover:bg-[#B42318]/10 transition-colors cursor-pointer text-left"
+                          className="w-full flex items-center gap-2.5 min-h-[44px] sm:min-h-0 px-3 py-2 rounded-xl text-xs font-medium text-[#B42318] hover:bg-[#B42318]/10 transition-colors cursor-pointer text-left"
                         >
                           <LogOut className="w-4 h-4" />
                           <span>Déconnexion</span>
@@ -352,16 +353,16 @@ export const PublicLayout: React.FC = () => {
               </div>
             ) : (
               /* Visiteur non connecté : Connexion et Inscription */
-              <div className="flex items-center gap-2">
+              <div className="flex items-center gap-1.5 sm:gap-2">
                 <Link
                   to="/connexion"
-                  className="px-3.5 py-2 text-xs font-semibold text-[#203454] hover:text-[#3457D5] bg-[#F8FAFD] border border-[#E6ECF5] rounded-xl transition-colors whitespace-nowrap"
+                  className="hidden sm:inline-flex items-center min-h-[44px] sm:min-h-[38px] px-3 sm:px-3.5 py-2 text-xs font-semibold text-[#203454] hover:text-[#3457D5] bg-[#F8FAFD] border border-[#E6ECF5] rounded-xl transition-colors whitespace-nowrap"
                 >
                   Connexion
                 </Link>
                 <Link
                   to="/inscription"
-                  className="px-4 py-2 text-xs font-semibold text-white bg-[#3457D5] hover:bg-[#203454] rounded-xl transition-colors whitespace-nowrap"
+                  className="inline-flex items-center min-h-[44px] sm:min-h-[38px] px-3 sm:px-4 py-2 text-xs font-semibold text-white bg-[#3457D5] hover:bg-[#203454] rounded-xl transition-colors whitespace-nowrap"
                 >
                   Inscription
                 </Link>
@@ -370,38 +371,38 @@ export const PublicLayout: React.FC = () => {
           </div>
         </div>
 
-        {/* Navigation mobile sous l'en-tête */}
-        <div className="md:hidden border-t border-[#E6ECF5] bg-[#F8FAFD] px-4 py-2 flex items-center gap-4 overflow-x-auto text-xs font-medium text-[#69768C]">
+        {/* Navigation mobile et tablette sous l'en-tête */}
+        <div className="lg:hidden border-t border-[#E6ECF5] bg-[#F8FAFD] px-3 sm:px-6 py-1.5 flex items-center gap-3 sm:gap-5 overflow-x-auto text-xs font-medium text-[#69768C]">
           <Link
             to="/bourses"
-            className="whitespace-nowrap hover:text-[#3457D5] inline-flex items-center gap-1"
+            className="min-h-[36px] whitespace-nowrap hover:text-[#3457D5] inline-flex items-center gap-1"
           >
-            <Compass className="w-3.5 h-3.5 text-[#3457D5]" />
+            <Compass className="w-3.5 h-3.5 text-[#3457D5] shrink-0" />
             <span>Explorer les bourses</span>
           </Link>
           <Link
             to="/fonctionnement"
-            className="whitespace-nowrap hover:text-[#3457D5]"
+            className="min-h-[36px] inline-flex items-center whitespace-nowrap hover:text-[#3457D5]"
           >
             Comment ça marche
           </Link>
           <Link
             to="/organismes"
-            className="whitespace-nowrap hover:text-[#3457D5]"
+            className="min-h-[36px] inline-flex items-center whitespace-nowrap hover:text-[#3457D5]"
           >
             Pour les organismes
           </Link>
           {isAuthenticated ? (
             <Link
               to="/etudiant/tableau-de-bord"
-              className="whitespace-nowrap text-[#3457D5] font-semibold"
+              className="min-h-[36px] inline-flex items-center whitespace-nowrap text-[#3457D5] font-semibold"
             >
               Mon espace
             </Link>
           ) : (
             <Link
               to="/connexion"
-              className="whitespace-nowrap text-[#3457D5] font-semibold"
+              className="min-h-[36px] inline-flex items-center whitespace-nowrap text-[#3457D5] font-semibold"
             >
               Connexion
             </Link>
@@ -414,19 +415,19 @@ export const PublicLayout: React.FC = () => {
         <div
           role="status"
           aria-live="polite"
-          className="fixed bottom-16 md:bottom-5 right-5 z-50 bg-[#203454] text-white px-4 py-3 rounded-xl text-xs font-medium max-w-md shadow-sm"
+          className="fixed bottom-20 md:bottom-5 left-4 right-4 sm:left-auto sm:right-5 z-50 bg-[#203454] text-white px-4 py-3 rounded-xl text-xs font-medium max-w-md shadow-md"
         >
           {toastMessage}
         </div>
       )}
 
       {/* Contenu principal */}
-      <main className={`flex-1 ${showStudentMobileBottomBar ? 'pb-20 md:pb-0' : ''}`}>
+      <main className={`flex-1 min-w-0 ${showStudentMobileBottomBar ? 'pb-24 md:pb-0' : ''}`}>
         <Outlet />
       </main>
 
       {/* Pied de page épuré */}
-      <footer className={`bg-white border-t border-[#E6ECF5] mt-16 ${showStudentMobileBottomBar ? 'pb-16 md:pb-0' : ''}`}>
+      <footer className={`bg-white border-t border-[#E6ECF5] mt-16 ${showStudentMobileBottomBar ? 'pb-20 md:pb-0' : ''}`}>
         <div className="max-w-7xl mx-auto px-4 sm:px-6 py-10">
           <div className="grid grid-cols-1 md:grid-cols-4 gap-8 pb-8 border-b border-[#E6ECF5]">
             <div className="space-y-2.5 md:col-span-2">
@@ -450,22 +451,22 @@ export const PublicLayout: React.FC = () => {
               <div className="text-xs font-bold text-[#203454]">Navigation</div>
               <ul className="space-y-1.5 text-xs text-[#69768C]">
                 <li>
-                  <Link to="/bourses" className="hover:text-[#3457D5]">
+                  <Link to="/bourses" className="hover:text-[#3457D5] inline-block py-1">
                     Explorer les bourses
                   </Link>
                 </li>
                 <li>
-                  <Link to="/fonctionnement" className="hover:text-[#3457D5]">
+                  <Link to="/fonctionnement" className="hover:text-[#3457D5] inline-block py-1">
                     Comment ça marche
                   </Link>
                 </li>
                 <li>
-                  <Link to="/organismes" className="hover:text-[#3457D5]">
+                  <Link to="/organismes" className="hover:text-[#3457D5] inline-block py-1">
                     Pour les organismes
                   </Link>
                 </li>
                 <li>
-                  <Link to="/tarification" className="hover:text-[#3457D5]">
+                  <Link to="/tarification" className="hover:text-[#3457D5] inline-block py-1">
                     Offres & Tarifs organismes
                   </Link>
                 </li>
@@ -480,7 +481,7 @@ export const PublicLayout: React.FC = () => {
                 <li>
                   <Link
                     to="/etudiant/tableau-de-bord"
-                    className="hover:text-[#3457D5]"
+                    className="hover:text-[#3457D5] inline-block py-1"
                   >
                     Mon espace étudiant
                   </Link>
@@ -488,7 +489,7 @@ export const PublicLayout: React.FC = () => {
                 <li>
                   <Link
                     to="/etudiant/profil"
-                    className="hover:text-[#3457D5]"
+                    className="hover:text-[#3457D5] inline-block py-1"
                   >
                     Mon profil
                   </Link>
@@ -496,7 +497,7 @@ export const PublicLayout: React.FC = () => {
                 <li>
                   <Link
                     to="/organisme/tableau-de-bord"
-                    className="hover:text-[#3457D5]"
+                    className="hover:text-[#3457D5] inline-block py-1"
                   >
                     Espace Organisme
                   </Link>
@@ -504,7 +505,7 @@ export const PublicLayout: React.FC = () => {
                 <li>
                   <Link
                     to="/curateur/tableau-de-bord"
-                    className="hover:text-[#3457D5]"
+                    className="hover:text-[#3457D5] inline-block py-1"
                   >
                     Espace Curateur
                   </Link>
@@ -524,7 +525,7 @@ export const PublicLayout: React.FC = () => {
       {showStudentMobileBottomBar && (
         <nav
           aria-label="Navigation rapide mobile"
-          className="md:hidden fixed bottom-0 inset-x-0 bg-white border-t border-[#E6ECF5] px-1.5 py-1.5 flex items-center justify-around z-30"
+          className="md:hidden fixed bottom-0 inset-x-0 bg-white border-t border-[#E6ECF5] px-1 pt-1.5 pb-safe grid grid-cols-5 gap-0.5 z-30 shadow-[0_-2px_10px_rgba(32,52,84,0.04)]"
         >
           {studentBottomNavItems.map((navItem) => {
             const Icon = navItem.icon;
@@ -532,14 +533,14 @@ export const PublicLayout: React.FC = () => {
               <Link
                 key={navItem.to}
                 to={navItem.to}
-                className={`flex flex-col items-center justify-center gap-0.5 min-w-[56px] min-h-[44px] px-2 py-1 rounded-xl text-[11px] font-medium transition-colors ${
+                className={`flex flex-col items-center justify-center gap-0.5 min-w-0 min-h-[48px] px-1 py-1 rounded-xl text-[10px] sm:text-[11px] font-medium transition-colors ${
                   navItem.isActive
                     ? 'text-[#3457D5] bg-[#3457D5]/10 font-semibold'
-                    : 'text-[#69768C]'
+                    : 'text-[#69768C] hover:text-[#203454]'
                 }`}
               >
-                <Icon className="w-4 h-4" />
-                <span>{navItem.label}</span>
+                <Icon className="w-4 h-4 shrink-0" />
+                <span className="truncate max-w-full">{navItem.label}</span>
               </Link>
             );
           })}

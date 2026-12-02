@@ -259,7 +259,7 @@ export const CuratorAnnouncementsPage: React.FC = () => {
               </div>
 
               <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-[#E6ECF5]">
-                <span className="text-[#69768C] font-mono">
+                <span className="text-[#69768C] font-mono break-all">
                   URL Source : {sch.sourceUrl}
                 </span>
                 <div className="flex flex-wrap items-center gap-2">
@@ -386,7 +386,7 @@ export const CuratorAnnouncementsPage: React.FC = () => {
               className="w-full px-3 py-2 bg-white border border-[#E6ECF5] rounded-xl"
             />
           </div>
-          <div className="grid grid-cols-2 gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
               <label
                 htmlFor="cur-edit-deadline"
@@ -515,11 +515,11 @@ export const CuratorSourcesPage: React.FC = () => {
             <div className="space-y-3 text-xs">
               <p className="text-[#69768C]">{src.notes}</p>
               <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[#E6ECF5]">
-                <span className="font-mono text-[#253047]">
+                <span className="font-mono text-[#253047] break-all">
                   URL : {src.officialUrl} ({src.activeAnnouncementsCount}{' '}
                   annonce(s) liée(s))
                 </span>
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
                   <Button
                     variant="primary"
                     size="sm"
@@ -590,7 +590,7 @@ export const CuratorSourcesPage: React.FC = () => {
               className="w-full px-3 py-2 bg-white border border-[#E6ECF5] rounded-xl"
             />
           </div>
-          <div className="grid grid-cols-2 gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
               <label
                 htmlFor="src-new-type"

@@ -30,29 +30,29 @@ import {
  * En-tête minimaliste réutilisable pour les écrans d'authentification
  */
 const AuthBrandHeader: React.FC = () => (
-  <div className="mb-6 flex items-center justify-between">
+  <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
     <Link
       to="/"
-      className="inline-flex items-center gap-2.5 text-[#203454] hover:opacity-90 transition-opacity"
+      className="inline-flex items-center gap-2.5 text-[#203454] hover:opacity-90 transition-opacity min-h-[44px]"
     >
-      <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-[#3457D5] text-white shadow-sm">
+      <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-[#3457D5] text-white shadow-sm shrink-0">
         <GraduationCap className="h-5 w-5" />
       </div>
       <div>
-        <span className="text-lg font-extrabold tracking-tight text-[#203454]">
+        <span className="text-base sm:text-lg font-extrabold tracking-tight text-[#203454]">
           SCHOLAR<span className="text-[#3457D5]">FIND</span>
         </span>
-        <span className="block text-[11px] font-medium text-[#5A6E8C]">
+        <span className="hidden sm:block text-[11px] font-medium text-[#5A6E8C]">
           Bourses d’études & Orientation académique
         </span>
       </div>
     </Link>
     <Link
       to="/catalogue"
-      className="inline-flex items-center gap-1.5 rounded-lg border border-[#E2E8F4] bg-white px-3 py-1.5 text-xs font-semibold text-[#5A6E8C] hover:border-[#3457D5] hover:text-[#3457D5] transition-colors"
+      className="inline-flex items-center gap-1.5 min-h-[44px] sm:min-h-[38px] rounded-xl border border-[#E2E8F4] bg-white px-3 py-2 text-xs font-semibold text-[#5A6E8C] hover:border-[#3457D5] hover:text-[#3457D5] transition-colors shrink-0"
     >
-      <ArrowLeft className="h-3.5 w-3.5" />
-      Catalogue public
+      <ArrowLeft className="h-3.5 w-3.5 shrink-0" />
+      <span>Catalogue public</span>
     </Link>
   </div>
 );
@@ -231,17 +231,17 @@ export const LoginPage: React.FC = () => {
   };
 
   return (
-    <div className="mx-auto max-w-5xl px-4 py-8 sm:px-6 lg:px-8">
+    <div className="mx-auto max-w-5xl px-4 py-6 sm:py-8 sm:px-6 lg:px-8">
       <AuthBrandHeader />
 
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 sm:gap-8 items-start">
         {/* Formulaire de connexion principal */}
-        <div className="lg:col-span-7 rounded-2xl border border-[#E2E8F4] bg-white p-6 sm:p-8 shadow-sm">
+        <div className="lg:col-span-7 rounded-2xl border border-[#E2E8F4] bg-white p-5 sm:p-8 shadow-sm min-w-0">
           <div className="mb-6">
             <span className="inline-flex items-center gap-1.5 rounded-md bg-[#EBF0FF] px-2.5 py-1 text-xs font-bold text-[#3457D5]">
               <Lock className="h-3.5 w-3.5" /> Authentification unifiée
             </span>
-            <h1 className="mt-2.5 text-2xl font-extrabold text-[#203454]">
+            <h1 className="mt-2.5 text-xl sm:text-2xl font-extrabold text-[#203454]">
               Connexion à votre compte SCHOLARFIND
             </h1>
             <p className="mt-1 text-sm text-[#5A6E8C]">
@@ -284,7 +284,7 @@ export const LoginPage: React.FC = () => {
                     }
                   }}
                   placeholder="nom.prenom@universite.cm"
-                  className={`w-full rounded-xl border pl-10 pr-3.5 py-2.5 text-sm text-[#203454] focus:bg-white focus:outline-none ${
+                  className={`w-full min-h-[44px] rounded-xl border pl-10 pr-3.5 py-2.5 text-sm text-[#203454] focus:bg-white focus:outline-none ${
                     fieldErrors.email
                       ? 'border-[#C93B3B] bg-[#FFF8F8]'
                       : 'border-[#E2E8F4] bg-[#F8FAFD] focus:border-[#3457D5]'
@@ -299,7 +299,7 @@ export const LoginPage: React.FC = () => {
             </div>
 
             <div>
-              <div className="flex items-center justify-between mb-1.5">
+              <div className="flex flex-wrap items-center justify-between gap-2 mb-1.5">
                 <label
                   htmlFor="login-password"
                   className="block text-xs font-bold text-[#203454]"
@@ -308,7 +308,7 @@ export const LoginPage: React.FC = () => {
                 </label>
                 <Link
                   to="/mot-de-passe-oublie"
-                  className="text-xs font-semibold text-[#3457D5] hover:underline"
+                  className="text-xs font-semibold text-[#3457D5] hover:underline py-1"
                 >
                   Mot de passe oublié ?
                 </Link>
@@ -327,7 +327,7 @@ export const LoginPage: React.FC = () => {
                     }
                   }}
                   placeholder="Votre mot de passe"
-                  className={`w-full rounded-xl border pl-10 pr-11 py-2.5 text-sm text-[#203454] focus:bg-white focus:outline-none ${
+                  className={`w-full min-h-[44px] rounded-xl border pl-10 pr-12 py-2.5 text-sm text-[#203454] focus:bg-white focus:outline-none ${
                     fieldErrors.password
                       ? 'border-[#C93B3B] bg-[#FFF8F8]'
                       : 'border-[#E2E8F4] bg-[#F8FAFD] focus:border-[#3457D5]'
@@ -341,7 +341,7 @@ export const LoginPage: React.FC = () => {
                       ? 'Masquer le mot de passe'
                       : 'Afficher le mot de passe'
                   }
-                  className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded-lg p-1.5 text-[#5A6E8C] hover:bg-[#EBF0FF] hover:text-[#3457D5] transition-colors"
+                  className="absolute right-1 top-1/2 -translate-y-1/2 min-w-[44px] min-h-[44px] flex items-center justify-center rounded-lg text-[#5A6E8C] hover:bg-[#EBF0FF] hover:text-[#3457D5] transition-colors cursor-pointer"
                 >
                   {showPassword ? (
                     <EyeOff className="h-4 w-4" />
@@ -358,7 +358,7 @@ export const LoginPage: React.FC = () => {
             </div>
 
             <div className="flex items-center justify-between pt-1">
-              <label className="inline-flex items-center gap-2 cursor-pointer text-xs font-medium text-[#203454]">
+              <label className="inline-flex items-center gap-2.5 min-h-[44px] sm:min-h-0 cursor-pointer text-xs font-medium text-[#203454]">
                 <input
                   type="checkbox"
                   checked={rememberMe}
@@ -372,7 +372,7 @@ export const LoginPage: React.FC = () => {
             <button
               type="submit"
               disabled={isSubmitting}
-              className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-[#3457D5] px-5 py-3 text-sm font-bold text-white shadow-sm hover:bg-[#2845B5] disabled:opacity-60 transition-colors"
+              className="w-full min-h-[48px] inline-flex items-center justify-center gap-2 rounded-xl bg-[#3457D5] px-5 py-3 text-sm font-bold text-white shadow-sm hover:bg-[#2845B5] disabled:opacity-60 transition-colors cursor-pointer"
             >
               {isSubmitting ? (
                 <>
@@ -394,20 +394,20 @@ export const LoginPage: React.FC = () => {
             </p>
             <Link
               to="/inscription"
-              className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-[#3457D5] bg-[#EBF0FF]/60 px-4 py-2 text-xs font-bold text-[#3457D5] hover:bg-[#3457D5] hover:text-white transition-colors"
+              className="inline-flex items-center justify-center gap-1.5 min-h-[44px] sm:min-h-[38px] rounded-xl border border-[#3457D5] bg-[#EBF0FF]/60 px-4 py-2 text-xs font-bold text-[#3457D5] hover:bg-[#3457D5] hover:text-white transition-colors"
             >
-              <UserPlus className="h-3.5 w-3.5" />
-              Créer un compte étudiant gratuit
+              <UserPlus className="h-3.5 w-3.5 shrink-0" />
+              <span>Créer un compte étudiant gratuit</span>
             </Link>
           </div>
         </div>
 
         {/* Panneau d'information gouvernance & comptes de démonstration */}
-        <div className="lg:col-span-5 space-y-4">
+        <div className="lg:col-span-5 space-y-4 min-w-0">
           <div className="rounded-2xl border border-[#E2E8F4] bg-[#F8FAFD] p-5">
             <div className="flex items-center gap-2 text-xs font-bold text-[#203454] mb-2">
-              <ShieldCheck className="h-4 w-4 text-[#1F8A5C]" />
-              Redirection pilotée par vos permissions
+              <ShieldCheck className="h-4 w-4 text-[#1F8A5C] shrink-0" />
+              <span>Redirection pilotée par vos permissions</span>
             </div>
             <p className="text-xs text-[#5A6E8C] leading-relaxed">
               Aucun choix de rôle n’est demandé avant la connexion. Le backend identifie automatiquement votre profil (Étudiant, Organisme partenaire vérifié, Curateur ou Administrateur) et ouvre l’espace autorisé.
@@ -424,19 +424,19 @@ export const LoginPage: React.FC = () => {
             </div>
           </div>
 
-          <div className="rounded-2xl border border-[#E2E8F4] bg-white p-5 shadow-sm">
-            <div className="flex items-center justify-between mb-2">
+          <div className="rounded-2xl border border-[#E2E8F4] bg-white p-4 sm:p-5 shadow-sm">
+            <div className="flex items-center justify-between gap-2 mb-2">
               <h2 className="text-xs font-extrabold uppercase tracking-wider text-[#203454]">
                 Comptes de démonstration préconfigurés
               </h2>
-              <span className="rounded bg-[#EBF0FF] px-2 py-0.5 text-[10px] font-bold text-[#3457D5]">
+              <span className="rounded bg-[#EBF0FF] px-2 py-0.5 text-[10px] font-bold text-[#3457D5] shrink-0">
                 Sandbox
               </span>
             </div>
             <p className="text-[11px] text-[#5A6E8C] mb-3">
               Sélectionnez un compte pour pré-remplir le formulaire ou accéder directement à l’espace correspondant :
             </p>
-            <div className="space-y-2">
+            <div className="space-y-2.5">
               {[
                 {
                   id: 'usr-stu-1',
@@ -476,7 +476,7 @@ export const LoginPage: React.FC = () => {
                         : 'border-[#E2E8F4] bg-[#F8FAFD] hover:border-[#C5D1E5]'
                     }`}
                   >
-                    <div className="flex items-center justify-between gap-2">
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
                       <div className="min-w-0">
                         <span className="block text-[11px] font-bold text-[#3457D5]">
                           {item.badge}
@@ -488,18 +488,18 @@ export const LoginPage: React.FC = () => {
                           {u.email}
                         </p>
                       </div>
-                      <div className="flex items-center gap-1.5 shrink-0">
+                      <div className="flex items-center gap-2 shrink-0">
                         <button
                           type="button"
                           onClick={() => handleQuickDemoSelect(item.id)}
-                          className="rounded-lg border border-[#DCE6F7] bg-white px-2.5 py-1.5 text-[11px] font-semibold text-[#203454] hover:border-[#3457D5] hover:text-[#3457D5]"
+                          className="flex-1 sm:flex-initial min-h-[40px] sm:min-h-[34px] rounded-lg border border-[#DCE6F7] bg-white px-3 py-1.5 text-[11px] font-semibold text-[#203454] hover:border-[#3457D5] hover:text-[#3457D5] cursor-pointer"
                         >
                           Pré-remplir
                         </button>
                         <button
                           type="button"
                           onClick={() => handleDirectDemoOpen(item.id)}
-                          className="rounded-lg bg-[#203454] px-2.5 py-1.5 text-[11px] font-bold text-white hover:bg-[#3457D5]"
+                          className="flex-1 sm:flex-initial min-h-[40px] sm:min-h-[34px] rounded-lg bg-[#203454] px-3 py-1.5 text-[11px] font-bold text-white hover:bg-[#3457D5] cursor-pointer"
                         >
                           Ouvrir
                         </button>
@@ -622,10 +622,10 @@ export const RegisterPage: React.FC = () => {
   // Écran de vérification de l'adresse email après inscription
   if (verificationStepEmail) {
     return (
-      <div className="mx-auto max-w-2xl px-4 py-10 sm:px-6">
+      <div className="mx-auto max-w-2xl px-4 py-8 sm:py-10 sm:px-6">
         <AuthBrandHeader />
         <div
-          className="rounded-2xl border border-[#E2E8F4] bg-white p-6 sm:p-8 shadow-sm"
+          className="rounded-2xl border border-[#E2E8F4] bg-white p-5 sm:p-8 shadow-sm"
           data-testid="email-verification-screen"
         >
           <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-[#DDF5EB] text-[#1F8A5C] mb-4">
@@ -634,14 +634,14 @@ export const RegisterPage: React.FC = () => {
           <span className="inline-flex items-center gap-1.5 rounded-md bg-[#EBF0FF] px-2.5 py-1 text-xs font-bold text-[#3457D5]">
             Vérification de votre adresse email
           </span>
-          <h1 className="mt-2.5 text-2xl font-extrabold text-[#203454]">
+          <h1 className="mt-2.5 text-xl sm:text-2xl font-extrabold text-[#203454]">
             Confirmez votre adresse email
           </h1>
-          <p className="mt-2 text-sm text-[#5A6E8C] leading-relaxed">
+          <p className="mt-2 text-sm text-[#5A6E8C] leading-relaxed break-words">
             Votre compte personnel a été créé avec le rôle{' '}
             <span className="font-bold text-[#203454]">STUDENT (Étudiant)</span>. Un
             email contenant un lien de confirmation a été envoyé à{' '}
-            <span className="font-bold text-[#203454]">{verificationStepEmail}</span>.
+            <span className="font-bold text-[#203454] break-all">{verificationStepEmail}</span>.
           </p>
 
           <div className="mt-5 rounded-xl border border-[#DCE6F7] bg-[#F8FAFD] p-4 text-xs text-[#5A6E8C] space-y-2">
@@ -654,7 +654,7 @@ export const RegisterPage: React.FC = () => {
           </div>
 
           {resendConfirmation && (
-            <div className="mt-4 rounded-xl border border-[#B8E6D4] bg-[#DDF5EB]/60 p-3 text-xs font-semibold text-[#156341]">
+            <div className="mt-4 rounded-xl border border-[#B8E6D4] bg-[#DDF5EB]/60 p-3 text-xs font-semibold text-[#156341] break-words">
               Un nouveau lien de vérification a été envoyé à {verificationStepEmail}.
             </div>
           )}
@@ -663,30 +663,30 @@ export const RegisterPage: React.FC = () => {
             <button
               type="button"
               onClick={() => handleConfirmEmailVerification(false)}
-              className="flex-1 inline-flex items-center justify-center gap-2 rounded-xl bg-[#3457D5] px-5 py-3 text-sm font-bold text-white shadow-sm hover:bg-[#2845B5] transition-colors"
+              className="flex-1 min-h-[48px] inline-flex items-center justify-center gap-2 rounded-xl bg-[#3457D5] px-5 py-3 text-sm font-bold text-white shadow-sm hover:bg-[#2845B5] transition-colors cursor-pointer"
             >
-              <CheckCircle2 className="h-4 w-4" />
-              Valider mon email et accéder à mon espace
+              <CheckCircle2 className="h-4 w-4 shrink-0" />
+              <span>Valider mon email et accéder à mon espace</span>
             </button>
             <button
               type="button"
               onClick={() => handleConfirmEmailVerification(true)}
-              className="inline-flex items-center justify-center gap-2 rounded-xl border border-[#E2E8F4] bg-white px-4 py-3 text-xs font-bold text-[#203454] hover:border-[#3457D5] hover:text-[#3457D5] transition-colors"
+              className="min-h-[48px] inline-flex items-center justify-center gap-2 rounded-xl border border-[#E2E8F4] bg-white px-4 py-3 text-xs font-bold text-[#203454] hover:border-[#3457D5] hover:text-[#3457D5] transition-colors cursor-pointer"
             >
-              <Building2 className="h-4 w-4 text-[#3457D5]" />
-              Soumettre une demande organisme partenaire
+              <Building2 className="h-4 w-4 text-[#3457D5] shrink-0" />
+              <span>Soumettre une demande organisme partenaire</span>
             </button>
           </div>
 
-          <div className="mt-5 border-t border-[#E2E8F4] pt-4 flex items-center justify-between text-xs text-[#5A6E8C]">
+          <div className="mt-5 border-t border-[#E2E8F4] pt-4 flex flex-wrap items-center justify-between gap-2 text-xs text-[#5A6E8C]">
             <span>Vous n’avez pas reçu l’email ?</span>
             <button
               type="button"
               onClick={() => setResendConfirmation(true)}
-              className="inline-flex items-center gap-1.5 font-bold text-[#3457D5] hover:underline"
+              className="min-h-[40px] inline-flex items-center gap-1.5 font-bold text-[#3457D5] hover:underline cursor-pointer"
             >
-              <RefreshCw className="h-3.5 w-3.5" />
-              Renvoyer l’email de vérification
+              <RefreshCw className="h-3.5 w-3.5 shrink-0" />
+              <span>Renvoyer l’email de vérification</span>
             </button>
           </div>
         </div>
@@ -695,17 +695,18 @@ export const RegisterPage: React.FC = () => {
   }
 
   return (
-    <div className="mx-auto max-w-5xl px-4 py-8 sm:px-6 lg:px-8">
+    <div className="mx-auto max-w-5xl px-4 py-6 sm:py-8 sm:px-6 lg:px-8">
       <AuthBrandHeader />
 
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 sm:gap-8 items-start">
         {/* Formulaire d'inscription publique unique */}
-        <div className="lg:col-span-7 rounded-2xl border border-[#E2E8F4] bg-white p-6 sm:p-8 shadow-sm">
+        <div className="lg:col-span-7 rounded-2xl border border-[#E2E8F4] bg-white p-5 sm:p-8 shadow-sm min-w-0">
           <div className="mb-6">
             <span className="inline-flex items-center gap-1.5 rounded-md bg-[#DDF5EB] px-2.5 py-1 text-xs font-bold text-[#156341]">
-              <UserCheck className="h-3.5 w-3.5" /> Inscription publique unique — 100 % Gratuit
+              <UserCheck className="h-3.5 w-3.5 shrink-0" />
+              <span>Inscription publique unique — 100 % Gratuit</span>
             </span>
-            <h1 className="mt-2.5 text-2xl font-extrabold text-[#203454]">
+            <h1 className="mt-2.5 text-xl sm:text-2xl font-extrabold text-[#203454]">
               Créer votre compte SCHOLARFIND
             </h1>
             <p className="mt-1 text-sm text-[#5A6E8C]">
@@ -742,7 +743,7 @@ export const RegisterPage: React.FC = () => {
                   value={lastName}
                   onChange={(e) => setLastName(e.target.value)}
                   placeholder="Ex: Ndam"
-                  className="w-full rounded-xl border border-[#E2E8F4] bg-[#F8FAFD] px-3.5 py-2.5 text-sm text-[#203454] focus:border-[#3457D5] focus:bg-white focus:outline-none"
+                  className="w-full min-h-[44px] rounded-xl border border-[#E2E8F4] bg-[#F8FAFD] px-3.5 py-2.5 text-sm text-[#203454] focus:border-[#3457D5] focus:bg-white focus:outline-none"
                 />
               </div>
               <div>
@@ -759,7 +760,7 @@ export const RegisterPage: React.FC = () => {
                   value={firstName}
                   onChange={(e) => setFirstName(e.target.value)}
                   placeholder="Ex: Amina"
-                  className="w-full rounded-xl border border-[#E2E8F4] bg-[#F8FAFD] px-3.5 py-2.5 text-sm text-[#203454] focus:border-[#3457D5] focus:bg-white focus:outline-none"
+                  className="w-full min-h-[44px] rounded-xl border border-[#E2E8F4] bg-[#F8FAFD] px-3.5 py-2.5 text-sm text-[#203454] focus:border-[#3457D5] focus:bg-white focus:outline-none"
                 />
               </div>
             </div>
@@ -781,7 +782,7 @@ export const RegisterPage: React.FC = () => {
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
                   placeholder="prenom.nom@universite.cm"
-                  className="w-full rounded-xl border border-[#E2E8F4] bg-[#F8FAFD] pl-10 pr-3.5 py-2.5 text-sm text-[#203454] focus:border-[#3457D5] focus:bg-white focus:outline-none"
+                  className="w-full min-h-[44px] rounded-xl border border-[#E2E8F4] bg-[#F8FAFD] pl-10 pr-3.5 py-2.5 text-sm text-[#203454] focus:border-[#3457D5] focus:bg-white focus:outline-none"
                 />
               </div>
             </div>
@@ -803,7 +804,7 @@ export const RegisterPage: React.FC = () => {
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
                   placeholder="Au moins 8 caractères"
-                  className="w-full rounded-xl border border-[#E2E8F4] bg-[#F8FAFD] pl-10 pr-11 py-2.5 text-sm text-[#203454] focus:border-[#3457D5] focus:bg-white focus:outline-none"
+                  className="w-full min-h-[44px] rounded-xl border border-[#E2E8F4] bg-[#F8FAFD] pl-10 pr-12 py-2.5 text-sm text-[#203454] focus:border-[#3457D5] focus:bg-white focus:outline-none"
                 />
                 <button
                   type="button"
@@ -813,7 +814,7 @@ export const RegisterPage: React.FC = () => {
                       ? 'Masquer le mot de passe'
                       : 'Afficher le mot de passe'
                   }
-                  className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded-lg p-1.5 text-[#5A6E8C] hover:bg-[#EBF0FF] hover:text-[#3457D5]"
+                  className="absolute right-1 top-1/2 -translate-y-1/2 min-w-[44px] min-h-[44px] flex items-center justify-center rounded-lg text-[#5A6E8C] hover:bg-[#EBF0FF] hover:text-[#3457D5] cursor-pointer"
                 >
                   {showPassword ? (
                     <EyeOff className="h-4 w-4" />
@@ -843,7 +844,7 @@ export const RegisterPage: React.FC = () => {
                   value={confirmPassword}
                   onChange={(e) => setConfirmPassword(e.target.value)}
                   placeholder="Ressaisissez votre mot de passe"
-                  className={`w-full rounded-xl border pl-10 pr-3.5 py-2.5 text-sm text-[#203454] focus:bg-white focus:outline-none ${
+                  className={`w-full min-h-[44px] rounded-xl border pl-10 pr-3.5 py-2.5 text-sm text-[#203454] focus:bg-white focus:outline-none ${
                     confirmPassword.length > 0 && !passwordsMatch
                       ? 'border-[#C93B3B] bg-[#FFF8F8]'
                       : 'border-[#E2E8F4] bg-[#F8FAFD] focus:border-[#3457D5]'
@@ -863,7 +864,7 @@ export const RegisterPage: React.FC = () => {
                   type="checkbox"
                   checked={acceptedTerms}
                   onChange={(e) => setAcceptedTerms(e.target.checked)}
-                  className="mt-0.5 h-4 w-4 rounded border-[#C5D1E5] text-[#3457D5] focus:ring-[#3457D5]"
+                  className="mt-0.5 h-4 w-4 shrink-0 rounded border-[#C5D1E5] text-[#3457D5] focus:ring-[#3457D5]"
                 />
                 <span>
                   J’accepte les{' '}
@@ -879,7 +880,7 @@ export const RegisterPage: React.FC = () => {
                   type="checkbox"
                   checked={acceptedPrivacy}
                   onChange={(e) => setAcceptedPrivacy(e.target.checked)}
-                  className="mt-0.5 h-4 w-4 rounded border-[#C5D1E5] text-[#3457D5] focus:ring-[#3457D5]"
+                  className="mt-0.5 h-4 w-4 shrink-0 rounded border-[#C5D1E5] text-[#3457D5] focus:ring-[#3457D5]"
                 />
                 <span>
                   J’accepte la{' '}
@@ -894,7 +895,7 @@ export const RegisterPage: React.FC = () => {
             <button
               type="submit"
               disabled={isSubmitting}
-              className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-[#3457D5] px-5 py-3 text-sm font-bold text-white shadow-sm hover:bg-[#2845B5] disabled:opacity-60 transition-colors"
+              className="w-full min-h-[48px] inline-flex items-center justify-center gap-2 rounded-xl bg-[#3457D5] px-5 py-3 text-sm font-bold text-white shadow-sm hover:bg-[#2845B5] disabled:opacity-60 transition-colors cursor-pointer"
             >
               {isSubmitting ? (
                 <>
@@ -910,13 +911,13 @@ export const RegisterPage: React.FC = () => {
             </button>
           </form>
 
-          <div className="mt-6 border-t border-[#E2E8F4] pt-5 flex items-center justify-between">
+          <div className="mt-6 border-t border-[#E2E8F4] pt-5 flex flex-wrap items-center justify-between gap-2">
             <span className="text-xs text-[#5A6E8C]">
               Vous possédez déjà un compte ?
             </span>
             <Link
               to="/connexion"
-              className="text-xs font-bold text-[#3457D5] hover:underline"
+              className="min-h-[40px] inline-flex items-center text-xs font-bold text-[#3457D5] hover:underline"
             >
               Se connecter →
             </Link>
@@ -924,11 +925,11 @@ export const RegisterPage: React.FC = () => {
         </div>
 
         {/* Encadré de gouvernance des rôles et procédure Organisme Partenaire */}
-        <div className="lg:col-span-5 space-y-4">
+        <div className="lg:col-span-5 space-y-4 min-w-0">
           <div className="rounded-2xl border border-[#E2E8F4] bg-white p-5 shadow-sm">
             <div className="flex items-center gap-2 text-xs font-bold text-[#203454] mb-2">
-              <ShieldCheck className="h-4 w-4 text-[#3457D5]" />
-              Règles de sécurité & Attribution des rôles
+              <ShieldCheck className="h-4 w-4 text-[#3457D5] shrink-0" />
+              <span>Règles de sécurité & Attribution des rôles</span>
             </div>
             <p className="text-xs text-[#5A6E8C] leading-relaxed">
               Tous les comptes créés via le formulaire public reçoivent exclusivement le rôle{' '}
@@ -955,8 +956,8 @@ export const RegisterPage: React.FC = () => {
 
           <div className="rounded-2xl border border-[#DCE6F7] bg-[#F8FAFD] p-5">
             <div className="flex items-center gap-2 text-xs font-bold text-[#203454] mb-2">
-              <Building2 className="h-4 w-4 text-[#3457D5]" />
-              Devenir un organisme partenaire
+              <Building2 className="h-4 w-4 text-[#3457D5] shrink-0" />
+              <span>Devenir un organisme partenaire</span>
             </div>
             <p className="text-xs text-[#5A6E8C] leading-relaxed">
               Les universités, fondations, entreprises, ONG et institutions publiques qui souhaitent publier des bourses ou présélectionner des candidats doivent :
@@ -1050,17 +1051,17 @@ export const ForgotPasswordPage: React.FC<{
   };
 
   return (
-    <div className="mx-auto max-w-xl px-4 py-10 sm:px-6">
+    <div className="mx-auto max-w-xl px-4 py-8 sm:py-10 sm:px-6">
       <AuthBrandHeader />
 
-      <div className="rounded-2xl border border-[#E2E8F4] bg-white p-6 sm:p-8 shadow-sm">
+      <div className="rounded-2xl border border-[#E2E8F4] bg-white p-5 sm:p-8 shadow-sm">
         {/* ÉTAPE 1 : Demande de réinitialisation */}
         {step === 'REQUEST_FORM' && (
           <div>
             <span className="inline-flex items-center gap-1.5 rounded-md bg-[#EBF0FF] px-2.5 py-1 text-xs font-bold text-[#3457D5]">
               <KeyRound className="h-3.5 w-3.5" /> Récupération de compte
             </span>
-            <h1 className="mt-2.5 text-2xl font-extrabold text-[#203454]">
+            <h1 className="mt-2.5 text-xl sm:text-2xl font-extrabold text-[#203454]">
               Mot de passe oublié ?
             </h1>
             <p className="mt-1 text-sm text-[#5A6E8C]">
@@ -1094,7 +1095,7 @@ export const ForgotPasswordPage: React.FC<{
                     value={email}
                     onChange={(e) => setEmail(e.target.value)}
                     placeholder="votre.email@universite.cm"
-                    className="w-full rounded-xl border border-[#E2E8F4] bg-[#F8FAFD] pl-10 pr-3.5 py-2.5 text-sm text-[#203454] focus:border-[#3457D5] focus:bg-white focus:outline-none"
+                    className="w-full min-h-[44px] rounded-xl border border-[#E2E8F4] bg-[#F8FAFD] pl-10 pr-3.5 py-2.5 text-sm text-[#203454] focus:border-[#3457D5] focus:bg-white focus:outline-none"
                   />
                 </div>
               </div>
@@ -1102,7 +1103,7 @@ export const ForgotPasswordPage: React.FC<{
               <button
                 type="submit"
                 disabled={isSubmitting}
-                className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-[#3457D5] px-5 py-3 text-sm font-bold text-white shadow-sm hover:bg-[#2845B5] disabled:opacity-60 transition-colors"
+                className="w-full min-h-[48px] inline-flex items-center justify-center gap-2 rounded-xl bg-[#3457D5] px-5 py-3 text-sm font-bold text-white shadow-sm hover:bg-[#2845B5] disabled:opacity-60 transition-colors cursor-pointer"
               >
                 {isSubmitting ? (
                   <>
@@ -1118,17 +1119,17 @@ export const ForgotPasswordPage: React.FC<{
               </button>
             </form>
 
-            <div className="mt-6 border-t border-[#E2E8F4] pt-4 flex items-center justify-between text-xs">
+            <div className="mt-6 border-t border-[#E2E8F4] pt-4 flex flex-wrap items-center justify-between gap-2 text-xs">
               <Link
                 to="/connexion"
-                className="inline-flex items-center gap-1.5 font-bold text-[#5A6E8C] hover:text-[#203454]"
+                className="min-h-[40px] inline-flex items-center gap-1.5 font-bold text-[#5A6E8C] hover:text-[#203454]"
               >
                 <ArrowLeft className="h-3.5 w-3.5" />
                 Retour à la connexion
               </Link>
               <Link
                 to="/inscription"
-                className="font-bold text-[#3457D5] hover:underline"
+                className="min-h-[40px] inline-flex items-center font-bold text-[#3457D5] hover:underline"
               >
                 Créer un compte
               </Link>
@@ -1160,14 +1161,14 @@ export const ForgotPasswordPage: React.FC<{
               <button
                 type="button"
                 onClick={() => setStep('NEW_PASSWORD_FORM')}
-                className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-[#3457D5] px-5 py-3 text-xs font-bold text-white shadow-sm hover:bg-[#2845B5] transition-colors"
+                className="w-full min-h-[48px] inline-flex items-center justify-center gap-2 rounded-xl bg-[#3457D5] px-5 py-3 text-xs font-bold text-white shadow-sm hover:bg-[#2845B5] transition-colors cursor-pointer"
               >
-                <KeyRound className="h-4 w-4" />
-                Saisir un nouveau mot de passe (ouvrir le lien de réinitialisation)
+                <KeyRound className="h-4 w-4 shrink-0" />
+                <span>Saisir un nouveau mot de passe (ouvrir le lien de réinitialisation)</span>
               </button>
               <Link
                 to="/connexion"
-                className="w-full inline-flex items-center justify-center gap-1.5 rounded-xl border border-[#E2E8F4] bg-white px-4 py-2.5 text-xs font-bold text-[#5A6E8C] hover:text-[#203454]"
+                className="w-full min-h-[44px] inline-flex items-center justify-center gap-1.5 rounded-xl border border-[#E2E8F4] bg-white px-4 py-2.5 text-xs font-bold text-[#5A6E8C] hover:text-[#203454]"
               >
                 Retour à la page de connexion
               </Link>
@@ -1181,7 +1182,7 @@ export const ForgotPasswordPage: React.FC<{
             <span className="inline-flex items-center gap-1.5 rounded-md bg-[#EBF0FF] px-2.5 py-1 text-xs font-bold text-[#3457D5]">
               <Lock className="h-3.5 w-3.5" /> Nouveau mot de passe
             </span>
-            <h1 className="mt-2.5 text-2xl font-extrabold text-[#203454]">
+            <h1 className="mt-2.5 text-xl sm:text-2xl font-extrabold text-[#203454]">
               Définir votre nouveau mot de passe
             </h1>
             <p className="mt-1 text-sm text-[#5A6E8C]">
@@ -1219,7 +1220,7 @@ export const ForgotPasswordPage: React.FC<{
                     value={newPassword}
                     onChange={(e) => setNewPassword(e.target.value)}
                     placeholder="Au moins 8 caractères"
-                    className="w-full rounded-xl border border-[#E2E8F4] bg-[#F8FAFD] pl-10 pr-11 py-2.5 text-sm text-[#203454] focus:border-[#3457D5] focus:bg-white focus:outline-none"
+                    className="w-full min-h-[44px] rounded-xl border border-[#E2E8F4] bg-[#F8FAFD] pl-10 pr-12 py-2.5 text-sm text-[#203454] focus:border-[#3457D5] focus:bg-white focus:outline-none"
                   />
                   <button
                     type="button"
@@ -1229,7 +1230,7 @@ export const ForgotPasswordPage: React.FC<{
                         ? 'Masquer le mot de passe'
                         : 'Afficher le mot de passe'
                     }
-                    className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded-lg p-1.5 text-[#5A6E8C] hover:bg-[#EBF0FF] hover:text-[#3457D5]"
+                    className="absolute right-1 top-1/2 -translate-y-1/2 min-w-[44px] min-h-[44px] flex items-center justify-center rounded-lg text-[#5A6E8C] hover:bg-[#EBF0FF] hover:text-[#3457D5] cursor-pointer"
                   >
                     {showPassword ? (
                       <EyeOff className="h-4 w-4" />
@@ -1255,14 +1256,14 @@ export const ForgotPasswordPage: React.FC<{
                   value={confirmPassword}
                   onChange={(e) => setConfirmPassword(e.target.value)}
                   placeholder="Ressaisissez le nouveau mot de passe"
-                  className="w-full rounded-xl border border-[#E2E8F4] bg-[#F8FAFD] px-3.5 py-2.5 text-sm text-[#203454] focus:border-[#3457D5] focus:bg-white focus:outline-none"
+                  className="w-full min-h-[44px] rounded-xl border border-[#E2E8F4] bg-[#F8FAFD] px-3.5 py-2.5 text-sm text-[#203454] focus:border-[#3457D5] focus:bg-white focus:outline-none"
                 />
               </div>
 
               <button
                 type="submit"
                 disabled={isSubmitting}
-                className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-[#3457D5] px-5 py-3 text-sm font-bold text-white shadow-sm hover:bg-[#2845B5] disabled:opacity-60 transition-colors"
+                className="w-full min-h-[48px] inline-flex items-center justify-center gap-2 rounded-xl bg-[#3457D5] px-5 py-3 text-sm font-bold text-white shadow-sm hover:bg-[#2845B5] disabled:opacity-60 transition-colors cursor-pointer"
               >
                 {isSubmitting ? (
                   <>

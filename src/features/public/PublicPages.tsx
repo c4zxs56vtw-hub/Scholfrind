@@ -815,13 +815,13 @@ export const PublicCatalogPage: React.FC = () => {
                       aria-label={
                         isSaved ? 'Retirer des favoris' : 'Ajouter aux favoris'
                       }
-                      className={`p-2 rounded-xl border transition-colors cursor-pointer shrink-0 ${
+                      className={`min-w-[44px] min-h-[44px] sm:min-w-[36px] sm:min-h-[36px] flex items-center justify-center rounded-xl border transition-colors cursor-pointer shrink-0 ${
                         isSaved
                           ? 'bg-[#3457D5] border-[#3457D5] text-white'
                           : 'bg-[#F8FAFD] border-[#E6ECF5] text-[#69768C] hover:text-[#3457D5]'
                       }`}
                     >
-                      <Bookmark className="w-3.5 h-3.5" />
+                      <Bookmark className="w-4 h-4 sm:w-3.5 sm:h-3.5" />
                     </button>
                   </div>
 
@@ -850,7 +850,7 @@ export const PublicCatalogPage: React.FC = () => {
                     </div>
                     <div className="flex items-center justify-between gap-2">
                       <span className="text-[#69768C]">Niveau financé</span>
-                      <span className="font-semibold text-[#3457D5]">
+                      <span className="font-semibold text-[#3457D5] text-right">
                         {sch.criteria.targetStudyLevels.join(' / ')}
                       </span>
                     </div>
@@ -878,11 +878,11 @@ export const PublicCatalogPage: React.FC = () => {
                 </div>
 
                 {/* Actions : Voir mon éligibilité & Voir la bourse */}
-                <div className="pt-3 border-t border-[#E6ECF5] flex flex-wrap items-center gap-2">
+                <div className="pt-3 border-t border-[#E6ECF5] flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
                   <Button
                     variant="secondary"
                     size="sm"
-                    className="flex-1"
+                    className="w-full sm:flex-1"
                     onClick={() =>
                       navigate(`/etudiant/eligibilite?scholarshipId=${sch.id}`)
                     }
@@ -892,7 +892,7 @@ export const PublicCatalogPage: React.FC = () => {
                   <Button
                     variant="primary"
                     size="sm"
-                    className="flex-1"
+                    className="w-full sm:flex-1"
                     onClick={() => navigate(`/bourses/${sch.id}`)}
                   >
                     Voir la bourse
