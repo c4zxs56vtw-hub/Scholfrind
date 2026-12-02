@@ -1,28 +1,53 @@
 openapi: 3.0.3
 info:
   title: SCHOLARFIND B2B2C REST API
-  version: 1.1.0
+  version: 1.2.0
   description: |
-    Contrat d'interface OpenAPI 3.0 complet de la plateforme **SCHOLARFIND** (Système automatisé de recherche, de recommandation explicable, de vérification d'éligibilité aux bourses d'études et de mise en relation B2B2C).
+    Contrat d'interface OpenAPI 3.0.3 officiel de la plateforme **SCHOLARFIND** (Système automatisé de recherche, de recommandation explicable, de vérification d'éligibilité aux bourses d'études et de mise en relation B2B2C).
 
-    ### Architecture & Conformité
-    - **Backend cible** : Java 21 / Spring Boot 3.x + Spring Security (JWT + RBAC) + PostgreSQL.
+    ### 1. Stack Backend Officielle & Méthodologie
+    - **Langage & Runtime** : Java 21 LTS.
+    - **Framework** : Spring Boot 4.2.0 + Spring Security (JWT + RBAC + `@PreAuthorize`) + Jackson 3.
+    - **Persistance & Migrations** : PostgreSQL 17 + Liquibase.
+    - **Outillage & Mapping** : Lombok + MapStruct.
+    - **Architecture** : Monolithe modulaire, approche **Contract-First**, méthodologie **TDD**.
+
+    ### 2. Règles Métier & Conformité (Loi camerounaise n° 2024/017 du 23 décembre 2024)
     - **Distinction académique stricte** : Le schéma distingue systématiquement les 3 niveaux académiques (`highestDiplomaObtained`, `currentStudyLevel`, `targetStudyLevel`).
     - **Moteur d'éligibilité déterministe & explicable** : Évalue 9 critères obligatoires, normalise les moyennes (`SUR_20`, `GPA_4`, `POURCENTAGE_100` vers `/20`) et retourne l'un des 4 verdicts (`POTENTIALLY_COMPATIBLE`, `TO_COMPLETE`, `TO_VERIFY`, `INCOMPATIBLE`).
-    - **Protection des données personnelles (Loi camerounaise n° 2024/017 du 23 décembre 2024)** :
+    - **Protection des données personnelles** :
       - Profil étudiant privé par défaut (`institutionalVisibilityEnabled: false`).
       - Anonymisation des profils visibles dans le vivier organisme (`CAND-CM-YYYY-XXXX`).
       - Consentement spécifique horodaté requis avant tout partage de dossier suite à une invitation.
 
+    ### 3. Inscription Unique, Vérification Email & Matrice d'Accès Pré-Vérification
+    - **Inscription publique unique (`POST /auth/register/student`)** : Toute inscription publique attribue exclusivement `grantedRoles: [STUDENT]` et `activeRole: STUDENT`. L'endpoint `POST /auth/register/organization` est supprimé. Les champs `acceptedTerms: true` et `acceptedPrivacy: true` sont obligatoires.
+    - **Fonctionnalités accessibles AVANT vérification de l'adresse e-mail (`emailVerified: false`)** :
+      - Session & Vérification : `GET /auth/me`, `POST /auth/verify-email`, `POST /auth/resend-verification`, `POST /auth/refresh`, `POST /auth/logout`.
+      - Catalogue public : `GET /scholarships`, `GET /scholarships/search`, `GET /scholarships/{scholarshipId}`, `GET /public/plans`.
+      - Préparation du profil étudiant & brouillon partenaire : `GET /students/me/profile`, `PUT /students/me/profile`, `GET /students/me/partner-organization-request`, `PUT /students/me/partner-organization-request` (sauvegarde brouillon `DRAFT` uniquement).
+    - **Fonctionnalités EXIGEANT une adresse e-mail vérifiée (`emailVerified: true`, `x-requires-email-verified: true`)** :
+      - Soumission définitive d'une demande de partenariat (`POST /students/me/partner-organization-request/submit`) -> retourne `403 Forbidden` (`code: EMAIL_NOT_VERIFIED`) si `emailVerified == false`.
+      - Dépôt d'une candidature à une bourse (`POST /students/me/applications`).
+      - Activation de la visibilité institutionnelle dans le vivier B2B (`PATCH /students/me/privacy`).
+      - Réponse positive à une invitation avec partage de dossier (`POST /students/me/invitations/{invitationId}/respond`).
 
-        ### Additive v1.1 frontend handoff (proposed, not deployed)
-        - Existing v1.0 endpoints, operationIds and wire-format values remain available.
-        - New /admin/scholarships endpoints let admins create and publish records.
-        - New AI/ingestion endpoints orchestrate Gemini through the backend only.
-        - New paged search is opt-in: legacy GET /scholarships still returns an array.
-        - Academic visibility is opt-in; candidate discovery uses opaque public identifiers.
-        - An AI extraction is an untrusted draft requiring validation and human review.
-        - Contract describes a future API; it is NOT evidence that a backend is running.
+    ### 4. Gestion Multi-Rôles, `OrganizationMembership` & Bascule d'Espace
+    - **Source de vérité des rôles** : `UserAccount.grantedRoles` (`[STUDENT]`, `[STUDENT, ORGANIZATION]`, `[CURATOR]`, `[ADMIN]`).
+    - **Distinction explicite dans `UserAccount`** :
+      - `grantedRoles` : rôles globaux attribués par le backend.
+      - `activeRole` : espace de travail actuellement actif dans la session.
+      - `studentProfileId` : identifiant du profil étudiant associé.
+      - `organizationMemberships` : liste des appartenances aux organismes (`OrganizationMembership`) avec rôle interne (`OWNER`, `ORG_ADMIN`, `MANAGER`, `EVALUATOR`).
+      - `activeOrganizationId` : identifiant de l'organisme actuellement sélectionné.
+      - `role` et `linkedEntityId` : conservés uniquement pour rétrocompatibilité v1.0/v1.1, marqués `deprecated: true` et dérivés de `activeRole`, `studentProfileId` et `activeOrganizationId`.
+    - **Bascule d'espace (`POST /auth/workspace/switch`)** : Permet de basculer vers `ORGANIZATION` en précisant `organizationId` (vérifie l'appartenance active dans `organizationMemberships`) ou de revenir vers `STUDENT`. Ne confère jamais de nouvelle permission.
+
+    ### 5. Sécurité, Refresh Tokens, Cookies, CSRF & CORS
+    - **Authentification vs Autorisation** : `401 Unauthorized` (jeton absent, invalide ou expiré) vs `403 Forbidden` (rôle global manquant dans `grantedRoles`, appartenance `OrganizationMembership` absente pour l'organisme ciblé, ou `emailVerified: false`).
+    - **Refresh Tokens (`POST /auth/refresh` & `POST /auth/logout`)** : Jeton de rafraîchissement stocké dans un cookie `HttpOnly; Secure; SameSite=Strict; Path=/api/v1/auth` avec **rotation systématique** à chaque appel `/auth/refresh`, détection de réutilisation (révocation de la famille de jetons) et révocation explicite sur `/auth/logout`.
+    - **Exigences CSRF & CORS** : Lorsque le cookie refresh est utilisé, le backend applique une politique CORS stricte (`Access-Control-Allow-Origin` explicite sans joker `*`, `Access-Control-Allow-Credentials: true`) et une protection CSRF par double soumission (`X-XSRF-TOKEN` / cookie `XSRF-TOKEN`) sur `/auth/refresh` et `/auth/logout`.
+    - **Confidentialité des justificatifs & Audit** : Les pièces justificatives de partenariat ne sont jamais publiques ; toute consultation ou téléchargement administratif est tracé par l'action d'audit `PARTNERSHIP_DOCUMENT_ACCESSED`.
   contact:
     name: Équipe Architecture SCHOLARFIND
     email: api@scholarfind.cm
@@ -31,31 +56,31 @@ servers:
 - url: https://api.scholarfind.cm/api/v1
   description: Target production URL (illustrative, not confirmed deployed)
 - url: http://localhost:8080/api/v1
-  description: Local Spring Boot development target (not yet deployed)
+  description: Local Spring Boot 4.2.0 development target
 
 tags:
 - name: Auth
-  description: Authentification JWT, inscription étudiant/organisme et session courante
+  description: Authentification JWT, inscription unique étudiant, vérification email, rotation refresh token et bascule d'espace
 - name: Scholarships
   description: Catalogue public des bourses, recherche multicritère et détails vérifiés
 - name: Students
   description: Gestion du profil académique, consentement de visibilité (Loi n° 2024/017), favoris et 
     recommandations
+- name: PartnerRequests
+  description: Demandes de partenariat organisme en 4 étapes, justificatifs confidentiels et validation administrative
 - name: Eligibility
   description: Moteur déterministe d'évaluation et d'explicabilité d'éligibilité critère par critère
 - name: Invitations & Applications
   description: Invitations institutionnelles, consentement de partage de dossier et suivi des 
     candidatures
 - name: Organizations
-  description: Gestion de l'organisme financeur, campagnes de bourses, vivier de candidats anonymisés, 
-    équipe d'évaluateurs et abonnements B2B
+  description: Gestion de l'organisme actif, membres représentants (OWNER, ORG_ADMIN, MANAGER, EVALUATOR), campagnes, vivier anonymisé et abonnements
 - name: Curation
   description: Vérification documentaire des bourses, fiabilité des sources officielles et résolution des
     doublons
 - name: Admin
   description: Gouvernance de la plateforme, vérification des organismes, gestion des comptes et journal 
-    d'audit
-
+    d'audit synchronisé
 - name: AdminScholarships
   description: Manual scholarship drafts, editorial workflow and publication
 - name: AI
@@ -75,12 +100,17 @@ security:
 
 paths:
   # ============================================================================
-  # 1. AUTHENTIFICATION & COMPTES (/auth)
+  # 1. AUTHENTIFICATION & COMPTES (/auth) — INSCRIPTION UNIQUE STUDENT
   # ============================================================================
   /auth/register/student:
     post:
       tags: [Auth]
-      summary: Inscription d'un nouvel étudiant (100 % gratuit, profil privé par défaut)
+      summary: Inscription publique unique (crée exclusivement un compte STUDENT, profil privé par défaut)
+      description: |
+        Point d'entrée unique d'inscription publique sur SCHOLARFIND.
+        - Attribue exclusivement `grantedRoles: [STUDENT]` et `activeRole: STUDENT`.
+        - Aucun utilisateur ne peut choisir son rôle à l'inscription.
+        - Requiert `acceptedTerms: true` et `acceptedPrivacy: true`.
       operationId: registerStudent
       security: []
       requestBody:
@@ -91,7 +121,7 @@ paths:
               $ref: '#/components/schemas/RegisterStudentRequest'
       responses:
         '201':
-          description: Compte étudiant créé avec succès
+          description: Compte étudiant créé avec succès (emailVerified = false tant que le jeton n'est pas validé)
           content:
             application/json:
               schema:
@@ -99,35 +129,12 @@ paths:
         '400':
           $ref: '#/components/responses/BadRequest'
         '409':
-          description: Adresse e-mail déjà utilisée
-
-  /auth/register/organization:
-    post:
-      tags: [Auth]
-      summary: Demande d'ouverture de compte pour un organisme financeur (soumis à vérification)
-      operationId: registerOrganization
-      security: []
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/RegisterOrganizationRequest'
-      responses:
-        '201':
-          description: Compte organisme créé en statut PENDING (en attente de vérification 
-            administrative)
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/AuthResponse'
-        '400':
-          $ref: '#/components/responses/BadRequest'
+          $ref: '#/components/responses/Conflict'
 
   /auth/login:
     post:
       tags: [Auth]
-      summary: Authentification par e-mail et mot de passe (retourne un jeton JWT)
+      summary: Authentification par e-mail et mot de passe (retourne un jeton JWT et émet le cookie refresh HttpOnly)
       operationId: loginUser
       security: []
       requestBody:
@@ -139,18 +146,30 @@ paths:
       responses:
         '200':
           description: Authentification réussie
+          headers:
+            Set-Cookie:
+              description: Cookie HttpOnly; Secure; SameSite=Strict contenant le refresh token rotatif
+              schema:
+                type: string
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/AuthResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
         '401':
           $ref: '#/components/responses/Unauthorized'
 
   /auth/me:
     get:
       tags: [Auth]
-      summary: Récupère le compte utilisateur connecté et son entité liée (Étudiant ou Organisme)
+      summary: Récupère le compte utilisateur connecté, ses rôles attribués (grantedRoles), son espace actif (activeRole) et ses appartenances organismes (organizationMemberships)
       operationId: getCurrentUser
+      x-required-roles:
+      - STUDENT
+      - ORGANIZATION
+      - CURATOR
+      - ADMIN
       responses:
         '200':
           description: Profil de session courant
@@ -1141,16 +1160,54 @@ paths:
   /admin/audit-logs:
     get:
       tags: [Admin]
-      summary: Consulte le journal d'audit réglementaire et opérationnel (Loi n° 2024/017, curation, 
-        décisions)
+      summary: Consulte le journal d'audit réglementaire et opérationnel synchronisé avec le module d'audit backend
       operationId: getAuditLogs
+      x-required-roles:
+      - ADMIN
       parameters:
       - name: actionType
         in: query
+        description: Filtrer par type d'action d'audit (15 actions officielles)
+        schema:
+          $ref: '#/components/schemas/AuditActionType'
+      - name: targetType
+        in: query
+        description: Filtrer par catégorie de ressource auditée
+        schema:
+          $ref: '#/components/schemas/AuditTargetType'
+      - name: actorRole
+        in: query
+        description: Filtrer par rôle d'audit de l'acteur (inclut SYSTEM)
+        schema:
+          $ref: '#/components/schemas/AuditActorRole'
+      - name: actorUserId
+        in: query
+        description: Filtrer par identifiant de l'utilisateur acteur
         schema:
           type: string
-          enum: [CURATION_DECISION, ORG_VERIFICATION, PRIVACY_CONSENT, CAMPAIGN_PUBLISHED, AWARD_DECISION,
-            ACCOUNT_STATUS]
+      - name: targetId
+        in: query
+        description: Filtrer par identifiant technique de la ressource auditée
+        schema:
+          type: string
+      - name: correlationId
+        in: query
+        description: Filtrer par identifiant de corrélation de la requête
+        schema:
+          type: string
+      - name: page
+        in: query
+        schema:
+          type: integer
+          minimum: 0
+          default: 0
+      - name: size
+        in: query
+        schema:
+          type: integer
+          minimum: 1
+          maximum: 100
+          default: 50
       responses:
         '200':
           description: Entrées du journal d'audit
@@ -1160,39 +1217,70 @@ paths:
                 type: array
                 items:
                   $ref: '#/components/schemas/AuditLogEntry'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
 
-# ==============================================================================
-# COMPOSANTS & SCHÉMAS DE DONNÉES (DTOs)
-# ==============================================================================
-      x-required-roles:
-      - ADMIN
   /auth/refresh:
     post:
       tags:
       - Auth
-      summary: Rotate session using secure HTTP-only refresh cookie
+      summary: Renouvelle le jeton d'accès JWT par rotation du refresh token (cookie HttpOnly + protection CSRF)
+      description: |
+        - Utilise le cookie `HttpOnly; Secure; SameSite=Strict` ou un corps optionnel `RefreshTokenRequest`.
+        - Effectue une **rotation systématique** du refresh token : l'ancien jeton est invalidé immédiatement et un nouveau est émis.
+        - En cas de tentative de réutilisation d'un refresh token déjà consommé, toute la famille de jetons de la session est révoquée.
+        - Requiert l'en-tête CSRF `X-XSRF-TOKEN` lorsque l'authentification par cookie est utilisée.
       operationId: refreshSession
       security: []
+      parameters:
+      - name: X-XSRF-TOKEN
+        in: header
+        required: false
+        description: Jeton anti-CSRF correspondant au cookie XSRF-TOKEN lors de l'usage de cookies HttpOnly
+        schema:
+          type: string
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RefreshTokenRequest'
       responses:
         '200':
-          description: Rotate session using secure HTTP-only refresh cookie
+          description: Session rafraîchie et nouveau refresh token émis par rotation
+          headers:
+            Set-Cookie:
+              description: Nouveau cookie refresh token HttpOnly après rotation
+              schema:
+                type: string
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/AuthResponse'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
         '429':
           $ref: '#/components/responses/TooManyRequests'
   /auth/logout:
     post:
       tags:
       - Auth
-      summary: Revoke session/refresh token and clear cookie
+      summary: Révoque définitivement le refresh token courant et efface le cookie HttpOnly
       operationId: logoutUser
+      parameters:
+      - name: X-XSRF-TOKEN
+        in: header
+        required: false
+        description: Jeton anti-CSRF correspondant au cookie XSRF-TOKEN
+        schema:
+          type: string
       responses:
         '204':
-          description: Revoke session/refresh token and clear cookie
+          description: Refresh token révoqué et cookie effacé
         '401':
           $ref: '#/components/responses/Unauthorized'
   /auth/password/forgot:
@@ -2352,6 +2440,603 @@ paths:
           $ref: '#/components/responses/NotFound'
         '409':
           $ref: '#/components/responses/Conflict'
+
+  # ============================================================================
+  # 9. ÉVOLUTION ADDITIVE V1.2 : VÉRIFICATION EMAIL, BASCULE D'ESPACE, MEMBRES D'ORGANISME & DEMANDES DE PARTENARIAT
+  # ============================================================================
+  /auth/verify-email:
+    post:
+      tags:
+      - Auth
+      summary: Confirme l'adresse e-mail d'un compte nouvellement inscrit via un jeton de vérification (journalise EMAIL_VERIFIED)
+      operationId: verifyEmailAddress
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/VerifyEmailRequest'
+      responses:
+        '200':
+          description: Adresse e-mail vérifiée avec succès (emailVerified passe à true)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UserAccount'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+
+  /auth/resend-verification:
+    post:
+      tags:
+      - Auth
+      summary: Renvoie un lien de vérification d'adresse e-mail (réponse générique anti-énumération)
+      operationId: resendVerificationEmail
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ResendVerificationEmailRequest'
+      responses:
+        '202':
+          description: Demande prise en compte (ne révèle jamais si l'adresse e-mail est enregistrée)
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+
+  /auth/workspace/switch:
+    post:
+      tags:
+      - Auth
+      summary: Bascule l'espace de travail actif entre STUDENT et ORGANIZATION (avec sélection de l'organizationId actif) sans jamais attribuer de nouvelles permissions
+      description: |
+        - Pour basculer vers l'espace organisme : `{"targetRole": "ORGANIZATION", "organizationId": "org-1"}`.
+        - Pour retourner dans l'espace étudiant : `{"targetRole": "STUDENT"}`.
+        - Le backend vérifie que `targetRole` figure dans `UserAccount.grantedRoles` et, si `targetRole == ORGANIZATION`, que l'utilisateur possède un `OrganizationMembership` au statut `ACTIVE` pour `organizationId`.
+      operationId: switchActiveWorkspace
+      x-required-roles:
+      - STUDENT
+      - ORGANIZATION
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SwitchWorkspaceRequest'
+      responses:
+        '200':
+          description: Espace actif et organisme actif mis à jour, nouveau jeton JWT émis
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AuthResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+  /organizations/me/members:
+    get:
+      tags:
+      - Organizations
+      summary: Liste les représentants et membres rattachés à l'organisme actuellement sélectionné (activeOrganizationId)
+      operationId: listOrganizationMembers
+      x-required-roles:
+      - ORGANIZATION
+      responses:
+        '200':
+          description: Liste des appartenances (OWNER, ORG_ADMIN, MANAGER, EVALUATOR) de l'organisme actif
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/OrganizationMembership'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+    post:
+      tags:
+      - Organizations
+      summary: Ajoute ou invite un représentant au sein de l'organisme actif (requiert le rôle interne OWNER ou ORG_ADMIN, journalise ORG_MEMBERSHIP_CHANGED)
+      operationId: addOrganizationMember
+      x-required-roles:
+      - ORGANIZATION
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpsertOrganizationMembershipRequest'
+      responses:
+        '201':
+          description: Appartenance organisme créée
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OrganizationMembership'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          $ref: '#/components/responses/Conflict'
+
+  /organizations/me/members/{membershipId}:
+    patch:
+      tags:
+      - Organizations
+      summary: Modifie le rôle interne (OWNER, ORG_ADMIN, MANAGER, EVALUATOR) ou le statut d'un membre de l'organisme actif (journalise ORG_MEMBERSHIP_CHANGED)
+      operationId: updateOrganizationMember
+      x-required-roles:
+      - ORGANIZATION
+      parameters:
+      - name: membershipId
+        in: path
+        required: true
+        schema:
+          type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateOrganizationMembershipRequest'
+      responses:
+        '200':
+          description: Appartenance mise à jour
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OrganizationMembership'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    delete:
+      tags:
+      - Organizations
+      summary: Révoque l'appartenance d'un représentant à l'organisme actif (journalise ORG_MEMBERSHIP_CHANGED)
+      operationId: removeOrganizationMember
+      x-required-roles:
+      - ORGANIZATION
+      parameters:
+      - name: membershipId
+        in: path
+        required: true
+        schema:
+          type: string
+      responses:
+        '204':
+          description: Appartenance révoquée
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /students/me/partner-organization-requests:
+    get:
+      tags:
+      - PartnerRequests
+      - Students
+      summary: Liste l'historique complet des demandes de partenariat soumises par l'utilisateur (supporte une nouvelle demande après rejet ou pour représenter un autre organisme)
+      operationId: listMyPartnerOrganizationRequests
+      x-required-roles:
+      - STUDENT
+      - ORGANIZATION
+      responses:
+        '200':
+          description: Liste des demandes de partenariat de l'utilisateur
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/PartnerOrganizationRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /students/me/partner-organization-request:
+    get:
+      tags:
+      - PartnerRequests
+      - Students
+      summary: Consulte la demande de partenariat courante ou la plus récente de l'étudiant connecté
+      operationId: getMyPartnerOrganizationRequest
+      x-required-roles:
+      - STUDENT
+      - ORGANIZATION
+      parameters:
+      - name: requestId
+        in: query
+        required: false
+        description: Identifiant optionnel d'une demande spécifique lorsque l'utilisateur représente plusieurs organismes
+        schema:
+          type: string
+      responses:
+        '200':
+          description: Dossier de demande organisme partenaire et historique des décisions
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PartnerOrganizationRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    put:
+      tags:
+      - PartnerRequests
+      - Students
+      summary: Enregistre ou met à jour un brouillon partiel de demande d'organisme partenaire (statut DRAFT ou MORE_INFO_REQUIRED)
+      description: |
+        Utilise `SavePartnerOrganizationDraftRequest` où seuls les champs déjà saisis dans les étapes 1 à 4 sont requis.
+        Accessible même avant la vérification de l'adresse e-mail, contrairement à la soumission définitive.
+      operationId: saveMyPartnerOrganizationRequestDraft
+      x-required-roles:
+      - STUDENT
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SavePartnerOrganizationDraftRequest'
+      responses:
+        '200':
+          description: Brouillon de demande enregistré
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PartnerOrganizationRequest'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '409':
+          $ref: '#/components/responses/Conflict'
+
+  /students/me/partner-organization-request/submit:
+    post:
+      tags:
+      - PartnerRequests
+      - Students
+      summary: Soumet définitivement le dossier complet en 4 étapes à l'administration (exige emailVerified = true, journalise PARTNERSHIP_SUBMITTED)
+      description: |
+        - **Prérequis de sécurité** : L'adresse e-mail du compte doit être vérifiée (`emailVerified: true`). Dans le cas contraire, retourne `403 Forbidden` avec `code: EMAIL_NOT_VERIFIED`.
+        - **Validation complète** : Utilise `SubmitPartnerOrganizationRequest` exigeant les champs complets des 4 étapes, `certifiedAccurate: true` et au moins un justificatif `LEGAL_EXISTENCE`.
+        - **Règles de nouvelle demande** :
+          - Autorisée après un statut `REJECTED` (nouvelle demande ou resoumission corrigée).
+          - Autorisée pour représenter un **autre organisme** distinct (numéro d'enregistrement légal différent) même si une première demande pour un organisme A a déjà été `APPROVED`.
+          - Bloquée (`409 Conflict`) si une demande pour le même organisme est déjà `SUBMITTED`, `UNDER_REVIEW` ou `APPROVED`.
+      operationId: submitMyPartnerOrganizationRequest
+      x-required-roles:
+      - STUDENT
+      x-requires-email-verified: true
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SubmitPartnerOrganizationRequest'
+      responses:
+        '200':
+          description: Demande soumise avec succès en attente d'examen administratif
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PartnerOrganizationRequest'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          description: Adresse e-mail non vérifiée (code EMAIL_NOT_VERIFIED)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+
+  /students/me/partner-organization-request/documents:
+    post:
+      tags:
+      - PartnerRequests
+      - Students
+      summary: Téléverse une pièce justificative confidentielle (PDF, PNG, JPG, max 10 Mo) rattachée au dossier partenaire
+      operationId: uploadPartnerSupportingDocument
+      x-required-roles:
+      - STUDENT
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required:
+              - file
+              - category
+              properties:
+                requestId:
+                  type: string
+                  description: Identifiant optionnel du brouillon de demande ciblé
+                file:
+                  type: string
+                  format: binary
+                  description: Fichier justificatif (application/pdf, image/png, image/jpeg, max 10 Mo)
+                category:
+                  $ref: '#/components/schemas/PartnerDocumentCategory'
+      responses:
+        '201':
+          description: Pièce justificative téléversée dans l'espace sécurisé privé
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PartnerSupportingDocument'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '409':
+          $ref: '#/components/responses/Conflict'
+
+  /students/me/partner-organization-request/documents/{documentId}:
+    delete:
+      tags:
+      - PartnerRequests
+      - Students
+      summary: Supprime une pièce justificative lorsque le statut de la demande l'autorise (DRAFT ou MORE_INFO_REQUIRED)
+      operationId: deletePartnerSupportingDocument
+      x-required-roles:
+      - STUDENT
+      parameters:
+      - name: documentId
+        in: path
+        required: true
+        schema:
+          type: string
+      responses:
+        '204':
+          description: Pièce justificative supprimée
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+
+  /partner-organization-requests/{requestId}/documents/{documentId}:
+    get:
+      tags:
+      - PartnerRequests
+      - Admin
+      summary: Consultation sécurisée des métadonnées et de la synthèse vérifiée d'un justificatif confidentiel (journalise PARTNERSHIP_DOCUMENT_ACCESSED)
+      description: |
+        Strictement réservé au demandeur propriétaire du dossier (`STUDENT`) ou à un administrateur (`ADMIN`).
+        Toute consultation administrative génère automatiquement une entrée d'audit `PARTNERSHIP_DOCUMENT_ACCESSED` sur la cible `PARTNERSHIP_DOCUMENT`.
+      operationId: getPartnerSupportingDocumentMetadata
+      x-required-roles:
+      - STUDENT
+      - ADMIN
+      parameters:
+      - name: requestId
+        in: path
+        required: true
+        schema:
+          type: string
+      - name: documentId
+        in: path
+        required: true
+        schema:
+          type: string
+      responses:
+        '200':
+          description: Métadonnées sécurisées du justificatif confidentiel
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PartnerSupportingDocument'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /partner-organization-requests/{requestId}/documents/{documentId}/content:
+    get:
+      tags:
+      - PartnerRequests
+      - Admin
+      summary: Téléchargement binaire sécurisé d'un justificatif confidentiel (Cache-Control private, no-store ; journalise PARTNERSHIP_DOCUMENT_ACCESSED)
+      description: |
+        Aucun justificatif n'est jamais exposé sur une URL publique statique.
+        Le backend vérifie l'identité du propriétaire (`STUDENT`) ou le rôle `ADMIN`, journalise `PARTNERSHIP_DOCUMENT_ACCESSED` et sert le flux binaire avec `Content-Disposition: attachment` et `Cache-Control: private, no-store`.
+      operationId: downloadPartnerSupportingDocument
+      x-required-roles:
+      - STUDENT
+      - ADMIN
+      parameters:
+      - name: requestId
+        in: path
+        required: true
+        schema:
+          type: string
+      - name: documentId
+        in: path
+        required: true
+        schema:
+          type: string
+      responses:
+        '200':
+          description: Flux binaire du document justificatif (PDF, PNG ou JPEG)
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+                example: private, no-store, max-age=0
+            Content-Disposition:
+              schema:
+                type: string
+                example: attachment; filename="justificatif.pdf"
+          content:
+            application/pdf:
+              schema:
+                type: string
+                format: binary
+            image/png:
+              schema:
+                type: string
+                format: binary
+            image/jpeg:
+              schema:
+                type: string
+                format: binary
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /admin/organization-requests:
+    get:
+      tags:
+      - PartnerRequests
+      - Admin
+      summary: Liste paginée et filtrable des demandes de création de compte organisme partenaire
+      operationId: listAdminPartnerOrganizationRequests
+      x-required-roles:
+      - ADMIN
+      parameters:
+      - *id002
+      - *id003
+      - name: status
+        in: query
+        required: false
+        description: Filtrer par statut de demande partenaire
+        schema:
+          $ref: '#/components/schemas/PartnerRequestStatus'
+      - name: country
+        in: query
+        required: false
+        description: Filtrer par pays de l'organisme
+        schema:
+          type: string
+      - name: organizationType
+        in: query
+        required: false
+        description: Filtrer par type d'organisme partenaire
+        schema:
+          $ref: '#/components/schemas/PartnerOrganizationUiType'
+      - name: q
+        in: query
+        required: false
+        description: Recherche par nom officiel, représentant, e-mail professionnel ou numéro d'enregistrement
+        schema:
+          type: string
+      responses:
+        '200':
+          description: Page des demandes d'organisme partenaire
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PartnerOrganizationRequestPage'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+  /admin/organization-requests/{requestId}:
+    get:
+      tags:
+      - PartnerRequests
+      - Admin
+      summary: Consulte le détail complet d'une demande d'organisme partenaire et ses pièces justificatives confidentielles
+      operationId: getAdminPartnerOrganizationRequestById
+      x-required-roles:
+      - ADMIN
+      parameters:
+      - name: requestId
+        in: path
+        required: true
+        schema:
+          type: string
+      responses:
+        '200':
+          description: Dossier complet de demande d'organisme partenaire
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PartnerOrganizationRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /admin/organization-requests/{requestId}/decide:
+    post:
+      tags:
+      - PartnerRequests
+      - Admin
+      summary: Enregistre une décision administrative (UNDER_REVIEW, MORE_INFO_REQUIRED, APPROVED, REJECTED). En cas d'approbation, crée ou associe l'organisme, crée un OrganizationMembership ACTIVE et ajoute ORGANIZATION à grantedRoles sans supprimer STUDENT.
+      description: |
+        Journalise automatiquement l'action correspondante dans le module d'audit :
+        - `UNDER_REVIEW` -> `PARTNERSHIP_REVIEW_STARTED`
+        - `MORE_INFO_REQUIRED` -> `PARTNERSHIP_MORE_INFO_REQUESTED`
+        - `APPROVED` -> `PARTNERSHIP_APPROVED`, `ORG_MEMBERSHIP_CHANGED` et `USER_ROLE_CHANGED`
+        - `REJECTED` -> `PARTNERSHIP_REJECTED`
+      operationId: decidePartnerOrganizationRequest
+      x-required-roles:
+      - ADMIN
+      parameters:
+      - name: requestId
+        in: path
+        required: true
+        schema:
+          type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DecidePartnerOrganizationRequest'
+      responses:
+        '200':
+          description: Décision enregistrée, historique mis à jour et notification transmise au demandeur
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PartnerOrganizationRequest'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
 components:
   securitySchemes:
     bearerAuth:
@@ -2525,7 +3210,24 @@ components:
 
     UserAccount:
       type: object
-      required: [id, fullName, email, role, active, createdAt, linkedEntityId]
+      required:
+      - id
+      - fullName
+      - email
+      - grantedRoles
+      - activeRole
+      - active
+      - emailVerified
+      - createdAt
+      - organizationMemberships
+      description: |
+        Modèle unifié de compte utilisateur (v1.2.0) :
+        - `grantedRoles` est la source de vérité unique des rôles plateforme attribués.
+        - `activeRole` indique l'espace de travail actuellement actif.
+        - `studentProfileId` référence le profil étudiant associé.
+        - `organizationMemberships` liste les organismes représentés avec leurs rôles internes (`OWNER`, `ORG_ADMIN`, `MANAGER`, `EVALUATOR`).
+        - `activeOrganizationId` indique l'organisme actuellement sélectionné.
+        - `role` et `linkedEntityId` sont dépréciés et dérivés automatiquement pour compatibilité descendante.
       properties:
         id:
           type: string
@@ -2534,24 +3236,71 @@ components:
         email:
           type: string
           format: email
-        role:
+        grantedRoles:
+          type: array
+          minItems: 1
+          items:
+            $ref: '#/components/schemas/UserRole'
+          description: Source de vérité unique des rôles globaux attribués par le backend (ex. [STUDENT, ORGANIZATION])
+        activeRole:
           $ref: '#/components/schemas/UserRole'
+          description: Espace de travail actuellement actif dans la session courante
+        studentProfileId:
+          type: string
+          nullable: true
+          description: Identifiant du profil étudiant associé au compte
+        organizationMemberships:
+          type: array
+          items:
+            $ref: '#/components/schemas/OrganizationMembership'
+          description: Appartenances de l'utilisateur aux différents organismes partenaires
+        activeOrganizationId:
+          type: string
+          nullable: true
+          description: Identifiant de l'organisme actuellement sélectionné lorsque l'utilisateur opère au nom d'un organisme
         active:
           type: boolean
+        emailVerified:
+          type: boolean
+          default: false
+          description: Indique si l'adresse e-mail du compte a été confirmée
         createdAt:
           type: string
           format: date
+        lastLoginAt:
+          type: string
+          format: date-time
+          nullable: true
+        role:
+          $ref: '#/components/schemas/UserRole'
+          deprecated: true
+          description: DÉPRÉCIÉ — Dérivé automatiquement de activeRole pour compatibilité v1.0/v1.1
         linkedEntityId:
           type: string
+          deprecated: true
+          description: DÉPRÉCIÉ — Dérivé automatiquement de activeOrganizationId (si activeRole == ORGANIZATION) ou studentProfileId
 
     RegisterStudentRequest:
       type: object
-      required: [firstName, lastName, email, password, nationality, residenceCountry]
+      required:
+      - firstName
+      - lastName
+      - email
+      - password
+      - nationality
+      - residenceCountry
+      - acceptedTerms
+      - acceptedPrivacy
+      description: |
+        Inscription publique unique. Le backend attribue exclusivement `grantedRoles: [STUDENT]` et `activeRole: STUDENT`.
+        Les consentements `acceptedTerms: true` et `acceptedPrivacy: true` sont obligatoires.
       properties:
         firstName:
           type: string
+          minLength: 1
         lastName:
           type: string
+          minLength: 1
         email:
           type: string
           format: email
@@ -2561,8 +3310,18 @@ components:
           minLength: 8
         nationality:
           type: string
+          default: Cameroun
         residenceCountry:
           type: string
+          default: Cameroun
+        acceptedTerms:
+          type: boolean
+          enum: [true]
+          description: Acceptation obligatoire des conditions générales d'utilisation
+        acceptedPrivacy:
+          type: boolean
+          enum: [true]
+          description: Acceptation obligatoire de la politique de confidentialité (Loi n° 2024/017)
         highestDiplomaObtained:
           $ref: '#/components/schemas/AcademicLevel'
         currentStudyLevel:
@@ -2571,35 +3330,6 @@ components:
           $ref: '#/components/schemas/AcademicLevel'
         studyDomain:
           $ref: '#/components/schemas/StudyDomain'
-
-    RegisterOrganizationRequest:
-      type: object
-      required: [officialName, type, country, contactEmail, contactPersonName, password, 
-          registrationNumber]
-      properties:
-        officialName:
-          type: string
-        type:
-          type: string
-          enum: [Université, Ministère, Fondation, Ambassade, Coopération internationale, Entreprise, ONG]
-        country:
-          type: string
-        website:
-          type: string
-          format: uri
-        contactEmail:
-          type: string
-          format: email
-        contactPersonName:
-          type: string
-        contactPersonRole:
-          type: string
-        registrationNumber:
-          type: string
-        password:
-          type: string
-          format: password
-          minLength: 8
 
     LoginRequest:
       type: object
@@ -3633,29 +4363,102 @@ components:
         linkTo:
           type: string
 
+    AuditActorRole:
+      type: string
+      description: Rôles d'audit du backend (SYSTEM est exclusivement un rôle d'audit et jamais un rôle utilisateur)
+      enum:
+      - STUDENT
+      - ORGANIZATION
+      - CURATOR
+      - ADMIN
+      - SYSTEM
+
+    AuditActionType:
+      type: string
+      description: Les 15 actions officielles du module d'audit backend SCHOLARFIND
+      enum:
+      - CURATION_DECISION
+      - ORG_VERIFICATION
+      - PRIVACY_CONSENT
+      - CAMPAIGN_PUBLISHED
+      - AWARD_DECISION
+      - ACCOUNT_STATUS
+      - EMAIL_VERIFIED
+      - PARTNERSHIP_SUBMITTED
+      - PARTNERSHIP_REVIEW_STARTED
+      - PARTNERSHIP_MORE_INFO_REQUESTED
+      - PARTNERSHIP_APPROVED
+      - PARTNERSHIP_REJECTED
+      - PARTNERSHIP_DOCUMENT_ACCESSED
+      - USER_ROLE_CHANGED
+      - ORG_MEMBERSHIP_CHANGED
+
+    AuditTargetType:
+      type: string
+      description: Catégories officielles de ressources auditées dans le backend
+      enum:
+      - USER
+      - ORGANIZATION
+      - ORGANIZATION_MEMBERSHIP
+      - PARTNERSHIP_REQUEST
+      - PARTNERSHIP_DOCUMENT
+      - SCHOLARSHIP
+      - APPLICATION
+      - SYSTEM
+
     AuditLogEntry:
       type: object
-      required: [id, timestamp, actorName, actorRole, actionType, targetLabel, details]
+      required:
+      - id
+      - timestamp
+      - actorName
+      - actorRole
+      - actorRolesSnapshot
+      - actionType
+      - targetType
+      - targetId
+      - targetLabel
+      - correlationId
+      - details
       properties:
         id:
           type: string
         timestamp:
           type: string
+          format: date-time
+        actorUserId:
+          type: string
+          nullable: true
+          description: Identifiant du compte acteur (null lorsque actorRole == SYSTEM)
         actorName:
           type: string
         actorRole:
-          $ref: '#/components/schemas/UserRole'
+          $ref: '#/components/schemas/AuditActorRole'
+        actorRolesSnapshot:
+          type: array
+          items:
+            $ref: '#/components/schemas/AuditActorRole'
+          description: Photographie des rôles détenus par l'acteur au moment de l'événement
         actionType:
+          $ref: '#/components/schemas/AuditActionType'
+        targetType:
+          $ref: '#/components/schemas/AuditTargetType'
+        targetId:
           type: string
-          enum:
-          - CURATION_DECISION
-          - ORG_VERIFICATION
-          - PRIVACY_CONSENT
-          - CAMPAIGN_PUBLISHED
-          - AWARD_DECISION
-          - ACCOUNT_STATUS
         targetLabel:
           type: string
+        previousState:
+          type: string
+          nullable: true
+        newState:
+          type: string
+          nullable: true
+        reason:
+          type: string
+          nullable: true
+        correlationId:
+          type: string
+          description: Identifiant de corrélation de la requête pour traçabilité distribuée
         details:
           type: string
 
@@ -4059,13 +4862,523 @@ components:
       properties:
         field: {type: string}
         reason: {type: string}
+    VerifyEmailRequest:
+      type: object
+      required: [token]
+      properties:
+        token:
+          type: string
+          minLength: 1
+          description: Jeton de vérification reçu par e-mail
+    ResendVerificationEmailRequest:
+      type: object
+      required: [email]
+      properties:
+        email:
+          type: string
+          format: email
+    RefreshTokenRequest:
+      type: object
+      description: Corps optionnel lorsque le refresh token n'est pas transmis par cookie HttpOnly
+      properties:
+        refreshToken:
+          type: string
+    SwitchWorkspaceRequest:
+      type: object
+      required: [targetRole]
+      description: |
+        Demande de bascule d'espace de travail :
+        - Vers un organisme : `{"targetRole": "ORGANIZATION", "organizationId": "identifiant-organisme"}`
+        - Retour vers l'espace étudiant : `{"targetRole": "STUDENT"}`
+      properties:
+        targetRole:
+          type: string
+          enum: [STUDENT, ORGANIZATION]
+          description: Espace cible (doit figurer dans UserAccount.grantedRoles)
+        organizationId:
+          type: string
+          nullable: true
+          description: Identifiant de l'organisme à activer lorsque targetRole == ORGANIZATION (doit correspondre à un OrganizationMembership ACTIVE de l'utilisateur)
+    OrganizationMemberRole:
+      type: string
+      description: Rôles internes au sein d'un organisme partenaire (distincts des rôles globaux UserRole de la plateforme)
+      enum:
+      - OWNER
+      - ORG_ADMIN
+      - MANAGER
+      - EVALUATOR
+    OrganizationMembershipStatus:
+      type: string
+      enum:
+      - ACTIVE
+      - INVITED
+      - SUSPENDED
+      - REVOKED
+    OrganizationMembership:
+      type: object
+      required:
+      - id
+      - userId
+      - organizationId
+      - organizationName
+      - memberRole
+      - status
+      - joinedAt
+      description: Lien d'appartenance et d'habilitation entre un utilisateur et un organisme partenaire
+      properties:
+        id:
+          type: string
+        userId:
+          type: string
+        userFullName:
+          type: string
+        userEmail:
+          type: string
+          format: email
+        organizationId:
+          type: string
+        organizationName:
+          type: string
+        memberRole:
+          $ref: '#/components/schemas/OrganizationMemberRole'
+        status:
+          $ref: '#/components/schemas/OrganizationMembershipStatus'
+        joinedAt:
+          type: string
+          format: date-time
+        grantedByUserId:
+          type: string
+          nullable: true
+    UpsertOrganizationMembershipRequest:
+      type: object
+      required: [email, memberRole]
+      properties:
+        email:
+          type: string
+          format: email
+        fullName:
+          type: string
+        memberRole:
+          $ref: '#/components/schemas/OrganizationMemberRole'
+    UpdateOrganizationMembershipRequest:
+      type: object
+      properties:
+        memberRole:
+          $ref: '#/components/schemas/OrganizationMemberRole'
+        status:
+          $ref: '#/components/schemas/OrganizationMembershipStatus'
+    PartnerRequestStatus:
+      type: string
+      enum:
+      - DRAFT
+      - SUBMITTED
+      - UNDER_REVIEW
+      - MORE_INFO_REQUIRED
+      - APPROVED
+      - REJECTED
+      description: Cycle de vie complet d'une demande « Devenir un organisme partenaire »
+    PartnerOrganizationUiType:
+      type: string
+      enum:
+      - Entreprise
+      - Université
+      - Fondation
+      - ONG
+      - Institution publique
+      - Autre
+      description: Catégorie d'organisme sélectionnée dans le formulaire en 4 étapes
+    PartnerDocumentCategory:
+      type: string
+      enum:
+      - LEGAL_EXISTENCE
+      - REPRESENTATIVE_AUTHORIZATION
+      - ADDITIONAL_INFO
+    PartnerSupportingDocument:
+      type: object
+      required: [id, name, mimeType, sizeBytes, category, uploadedAt]
+      description: Pièce justificative confidentielle accessible uniquement au demandeur et aux administrateurs (consultation auditée via PARTNERSHIP_DOCUMENT_ACCESSED)
+      properties:
+        id:
+          type: string
+        requestId:
+          type: string
+        name:
+          type: string
+        mimeType:
+          type: string
+          enum: [application/pdf, image/png, image/jpeg]
+        sizeBytes:
+          type: integer
+          minimum: 1
+          maximum: 10485760
+        category:
+          $ref: '#/components/schemas/PartnerDocumentCategory'
+        uploadedAt:
+          type: string
+          format: date-time
+        confidentialPreviewLabel:
+          type: string
+          nullable: true
+        downloadPath:
+          type: string
+          description: Chemin API sécurisé (/partner-organization-requests/{requestId}/documents/{documentId}/content)
+    PartnerDecisionRecord:
+      type: object
+      required: [id, date, actorName, previousStatus, newStatus, note]
+      properties:
+        id:
+          type: string
+        date:
+          type: string
+          format: date-time
+        actorUserId:
+          type: string
+          nullable: true
+        actorName:
+          type: string
+        previousStatus:
+          $ref: '#/components/schemas/PartnerRequestStatus'
+        newStatus:
+          $ref: '#/components/schemas/PartnerRequestStatus'
+        note:
+          type: string
+    PartnerOrganizationRequest:
+      type: object
+      required:
+      - id
+      - studentUserId
+      - studentId
+      - studentFullName
+      - studentEmail
+      - status
+      - createdAt
+      - updatedAt
+      - officialName
+      - organizationType
+      - mappedApiType
+      - country
+      - city
+      - address
+      - website
+      - shortDescription
+      - legalRegistrationNumber
+      - representativeFullName
+      - representativeRole
+      - professionalEmail
+      - phone
+      - documents
+      - plannedUsage
+      - estimatedScholarshipsPerYear
+      - targetAcademicLevels
+      - targetStudyDomains
+      - certifiedAccurate
+      - decisionHistory
+      properties:
+        id:
+          type: string
+        studentUserId:
+          type: string
+        studentId:
+          type: string
+        studentFullName:
+          type: string
+        studentEmail:
+          type: string
+          format: email
+        status:
+          $ref: '#/components/schemas/PartnerRequestStatus'
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+        submittedAt:
+          type: string
+          format: date-time
+          nullable: true
+        reviewedAt:
+          type: string
+          format: date-time
+          nullable: true
+        reviewedBy:
+          type: string
+          nullable: true
+        adminFeedback:
+          type: string
+          nullable: true
+        approvedOrganizationId:
+          type: string
+          nullable: true
+        createdMembershipId:
+          type: string
+          nullable: true
+        requestedMemberRole:
+          $ref: '#/components/schemas/OrganizationMemberRole'
+        targetExistingOrganizationId:
+          type: string
+          nullable: true
+          description: Identifiant d'un organisme existant lorsque la demande vise à représenter un organisme déjà référencé
+        officialName:
+          type: string
+        organizationType:
+          $ref: '#/components/schemas/PartnerOrganizationUiType'
+        mappedApiType:
+          type: string
+          enum: [Université, Ministère, Fondation, Ambassade, Coopération internationale, Entreprise, ONG]
+        country:
+          type: string
+        city:
+          type: string
+        address:
+          type: string
+        website:
+          type: string
+          format: uri
+        shortDescription:
+          type: string
+        legalRegistrationNumber:
+          type: string
+        taxIdentificationNumber:
+          type: string
+          nullable: true
+        representativeFullName:
+          type: string
+        representativeRole:
+          type: string
+        professionalEmail:
+          type: string
+          format: email
+        phone:
+          type: string
+        documents:
+          type: array
+          items:
+            $ref: '#/components/schemas/PartnerSupportingDocument'
+        plannedUsage:
+          type: array
+          items:
+            type: string
+        estimatedScholarshipsPerYear:
+          type: string
+        targetAcademicLevels:
+          type: array
+          items:
+            $ref: '#/components/schemas/AcademicLevel'
+        targetStudyDomains:
+          type: array
+          items:
+            $ref: '#/components/schemas/StudyDomain'
+        certifiedAccurate:
+          type: boolean
+        decisionHistory:
+          type: array
+          items:
+            $ref: '#/components/schemas/PartnerDecisionRecord'
+    SavePartnerOrganizationDraftRequest:
+      type: object
+      description: |
+        Payload souple pour l'enregistrement d'un brouillon (`PUT /students/me/partner-organization-request`).
+        Permet la sauvegarde progressive dès l'étape 1 sans exiger que les 4 étapes soient déjà remplies.
+      properties:
+        requestId:
+          type: string
+          nullable: true
+        targetExistingOrganizationId:
+          type: string
+          nullable: true
+        officialName:
+          type: string
+        organizationType:
+          $ref: '#/components/schemas/PartnerOrganizationUiType'
+        country:
+          type: string
+        city:
+          type: string
+        address:
+          type: string
+        website:
+          type: string
+        shortDescription:
+          type: string
+        legalRegistrationNumber:
+          type: string
+        taxIdentificationNumber:
+          type: string
+          nullable: true
+        representativeFullName:
+          type: string
+        representativeRole:
+          type: string
+        professionalEmail:
+          type: string
+        phone:
+          type: string
+        plannedUsage:
+          type: array
+          items:
+            type: string
+        estimatedScholarshipsPerYear:
+          type: string
+        targetAcademicLevels:
+          type: array
+          items:
+            $ref: '#/components/schemas/AcademicLevel'
+        targetStudyDomains:
+          type: array
+          items:
+            $ref: '#/components/schemas/StudyDomain'
+        certifiedAccurate:
+          type: boolean
+    SubmitPartnerOrganizationRequest:
+      type: object
+      description: |
+        Payload strict pour la soumission définitive (`POST /students/me/partner-organization-request/submit`).
+        Exige que l'adresse e-mail de l'utilisateur soit vérifiée (`emailVerified: true`), que tous les champs obligatoires des 4 étapes soient renseignés et que `certifiedAccurate` vaille `true`.
+      required:
+      - officialName
+      - organizationType
+      - country
+      - city
+      - address
+      - website
+      - shortDescription
+      - legalRegistrationNumber
+      - representativeFullName
+      - representativeRole
+      - professionalEmail
+      - phone
+      - plannedUsage
+      - estimatedScholarshipsPerYear
+      - targetAcademicLevels
+      - targetStudyDomains
+      - certifiedAccurate
+      properties:
+        requestId:
+          type: string
+          nullable: true
+        targetExistingOrganizationId:
+          type: string
+          nullable: true
+        officialName:
+          type: string
+          minLength: 2
+        organizationType:
+          $ref: '#/components/schemas/PartnerOrganizationUiType'
+        country:
+          type: string
+          minLength: 2
+        city:
+          type: string
+          minLength: 2
+        address:
+          type: string
+          minLength: 3
+        website:
+          type: string
+          format: uri
+        shortDescription:
+          type: string
+          minLength: 20
+        legalRegistrationNumber:
+          type: string
+          minLength: 3
+        taxIdentificationNumber:
+          type: string
+          nullable: true
+        representativeFullName:
+          type: string
+          minLength: 2
+        representativeRole:
+          type: string
+          minLength: 2
+        professionalEmail:
+          type: string
+          format: email
+        phone:
+          type: string
+          minLength: 8
+        plannedUsage:
+          type: array
+          minItems: 1
+          items:
+            type: string
+        estimatedScholarshipsPerYear:
+          type: string
+        targetAcademicLevels:
+          type: array
+          minItems: 1
+          items:
+            $ref: '#/components/schemas/AcademicLevel'
+        targetStudyDomains:
+          type: array
+          minItems: 1
+          items:
+            $ref: '#/components/schemas/StudyDomain'
+        certifiedAccurate:
+          type: boolean
+          enum: [true]
+    UpsertPartnerOrganizationRequest:
+      $ref: '#/components/schemas/SubmitPartnerOrganizationRequest'
+    DecidePartnerOrganizationRequest:
+      type: object
+      required: [newStatus, note, confirmDecision]
+      properties:
+        newStatus:
+          type: string
+          enum: [UNDER_REVIEW, MORE_INFO_REQUIRED, APPROVED, REJECTED]
+        note:
+          type: string
+          minLength: 3
+          description: Commentaire administratif motivé communiqué au demandeur et inscrit au journal d'audit
+        confirmDecision:
+          type: boolean
+          enum: [true]
+          description: Confirmation explicite obligatoire avant toute transition de statut
+        assignedMemberRole:
+          $ref: '#/components/schemas/OrganizationMemberRole'
+          default: OWNER
+          description: Rôle interne attribué dans OrganizationMembership lors d'une décision APPROVED
+        targetOrganizationId:
+          type: string
+          nullable: true
+          description: Identifiant d'un organisme existant à associer (si omis lors d'un APPROVED, un nouvel OrganizationProfile vérifié est créé)
+    PartnerOrganizationRequestPage:
+      type: object
+      required: [content, page]
+      properties:
+        content:
+          type: array
+          items:
+            $ref: '#/components/schemas/PartnerOrganizationRequest'
+        page:
+          $ref: '#/components/schemas/PageInfo'
 x-contract-policy:
-  compatibility: 'Additive v1.1 proposal: preserve v1 legacy endpoints, operationIds, schema enums/required
-    fields'
+  targetStack:
+    java: '21'
+    springBoot: '4.2.0'
+    springSecurity: true
+    jackson: '3'
+    postgresql: '17'
+    liquibase: true
+    lombok: true
+    mapstruct: true
+    architecture: Modular Monolith
+    methodology: Contract-First & TDD
+  compatibility: 'OpenAPI v1.2.0 Contract-First specification: single student registration, multi-role grantedRoles + OrganizationMembership, confidential audited documents, and synchronized backend audit module'
   frontendModes:
   - mock
   - real
   requireBackendAuthz: true
+  publicRegistrationRoleLock: STUDENT
+  removedEndpoints:
+  - POST /auth/register/organization
+  partnerRequestRequiresEmailVerified: true
+  partnerRequestRequiresAdminApproval: true
+  privatePartnerDocumentsRoles:
+  - STUDENT
+  - ADMIN
+  auditDocumentAccessAction: PARTNERSHIP_DOCUMENT_ACCESSED
   requireHumanReviewForAi: true
   eligibilityEngine: deterministic Java rules only, four original verdict values unchanged
   privacy: opt-in discoverability; opaque candidate public tokens; separate dossier consent

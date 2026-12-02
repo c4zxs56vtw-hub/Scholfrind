@@ -5,11 +5,14 @@ import {
   Building2,
   CheckCircle2,
   Clock,
+  Download,
   Eye,
   FileText,
   History,
+  Lock,
   Search,
   ShieldCheck,
+  Users,
   XCircle,
 } from 'lucide-react';
 import {
@@ -29,6 +32,9 @@ import { adminApiService } from '../../api/services/scholarfindServices';
 import {
   AcademicLevel,
   AiExtractionResult,
+  AuditActionType,
+  AuditActorRole,
+  AuditTargetType,
   FundingType,
   PartnerOrganizationRequest,
   PartnerRequestStatus,
@@ -190,9 +196,9 @@ export const AdminUsersPage: React.FC = () => {
   return (
     <div className="space-y-6">
       <PageHeader
-        kicker="CONTRÔLE D’ACCÈS BASÉ SUR LES RÔLES (RBAC)"
-        title="Gestion des comptes utilisateurs"
-        subtitle="Consultez les utilisateurs de démonstration, activez ou désactivez un compte et gérez les rôles attribués."
+        kicker="CONTRÔLE D’ACCÈS BASÉ SUR LES RÔLES (RBAC — OPENAPI 1.2.0)"
+        title="Gestion des comptes utilisateurs & Multi-rôles"
+        subtitle="grantedRoles est la source de vérité des rôles attribués ([STUDENT], [STUDENT, ORGANIZATION], etc.). Les appartenances aux organismes (OrganizationMembership) sont gérées séparément."
       />
 
       <Panel noPadding>
@@ -201,56 +207,106 @@ export const AdminUsersPage: React.FC = () => {
             <thead>
               <tr className="border-b border-[#E6ECF5] bg-[#F8FAFD] text-[#203454]">
                 <th className="py-3 px-4 font-semibold">Nom complet</th>
-                <th className="py-3 px-4 font-semibold">Adresse e-mail</th>
-                <th className="py-3 px-4 font-semibold">Rôle</th>
+                <th className="py-3 px-4 font-semibold">Email & Vérification</th>
+                <th className="py-3 px-4 font-semibold">grantedRoles (Source de vérité)</th>
+                <th className="py-3 px-4 font-semibold">Appartenances (OrganizationMembership)</th>
+                <th className="py-3 px-4 font-semibold">Rôle actif</th>
                 <th className="py-3 px-4 font-semibold">Statut</th>
                 <th className="py-3 px-4 font-semibold">Actions</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-[#E6ECF5]">
-              {users.map((u) => (
-                <tr key={u.id} className="hover:bg-[#F8FAFD]">
-                  <td className="py-3 px-4 font-semibold text-[#253047]">
-                    {u.fullName}
-                  </td>
-                  <td className="py-3 px-4 font-mono text-[#69768C]">
-                    {u.email}
-                  </td>
-                  <td className="py-3 px-4">
-                    <select
-                      aria-label={`Rôle de ${u.fullName}`}
-                      value={u.role}
-                      onChange={(e) =>
-                        changeUserRole(u.id, e.target.value as UserRole)
-                      }
-                      className="px-2 py-1 bg-white border border-[#E6ECF5] rounded-xl text-xs"
-                    >
-                      <option value="STUDENT">STUDENT</option>
-                      <option value="ORGANIZATION">ORGANIZATION</option>
-                      <option value="CURATOR">CURATOR</option>
-                      <option value="ADMIN">ADMIN</option>
-                    </select>
-                  </td>
-                  <td className="py-3 px-4">
-                    <span
-                      className={`font-semibold ${
-                        u.active ? 'text-[#14533C]' : 'text-[#B42318]'
-                      }`}
-                    >
-                      {u.active ? 'Compte actif' : 'Désactivé'}
-                    </span>
-                  </td>
-                  <td className="py-3 px-4">
-                    <Button
-                      variant="secondary"
-                      size="sm"
-                      onClick={() => toggleUserActiveStatus(u.id)}
-                    >
-                      {u.active ? 'Désactiver' : 'Réactiver'}
-                    </Button>
-                  </td>
-                </tr>
-              ))}
+              {users.map((u) => {
+                const granted = u.grantedRoles || [u.role];
+                const memberships = u.organizationMemberships || [];
+                return (
+                  <tr key={u.id} className="hover:bg-[#F8FAFD]">
+                    <td className="py-3 px-4 font-semibold text-[#253047]">
+                      {u.fullName}
+                    </td>
+                    <td className="py-3 px-4">
+                      <div className="font-mono text-[#69768C]">{u.email}</div>
+                      <span
+                        className={`inline-block mt-0.5 rounded px-1.5 py-0.5 text-[10px] font-bold ${
+                          u.emailVerified !== false
+                            ? 'bg-[#DDF5EB] text-[#14533C]'
+                            : 'bg-[#FFF4E5] text-[#B25E12]'
+                        }`}
+                      >
+                        {u.emailVerified !== false
+                          ? 'emailVerified: true'
+                          : 'emailVerified: false'}
+                      </span>
+                    </td>
+                    <td className="py-3 px-4">
+                      <div className="flex flex-wrap gap-1">
+                        {granted.map((r) => (
+                          <span
+                            key={r}
+                            className="rounded-md bg-[#EBF0FF] px-2 py-0.5 font-mono text-[11px] font-bold text-[#3457D5]"
+                          >
+                            {r}
+                          </span>
+                        ))}
+                      </div>
+                    </td>
+                    <td className="py-3 px-4">
+                      {memberships.length === 0 ? (
+                        <span className="text-[#69768C] italic">Aucune</span>
+                      ) : (
+                        <div className="space-y-1">
+                          {memberships.map((m) => (
+                            <div
+                              key={m.membershipId}
+                              className="flex items-center gap-1.5 text-[11px]"
+                            >
+                              <span className="rounded bg-[#DDF5EB] px-1.5 py-0.5 font-mono font-bold text-[#14533C]">
+                                {m.memberRole}
+                              </span>
+                              <span className="truncate max-w-[160px] text-[#203454] font-medium">
+                                {m.organizationName}
+                              </span>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </td>
+                    <td className="py-3 px-4">
+                      <select
+                        aria-label={`Rôle de ${u.fullName}`}
+                        value={u.activeRole || u.role}
+                        onChange={(e) =>
+                          changeUserRole(u.id, e.target.value as UserRole)
+                        }
+                        className="px-2 py-1 bg-white border border-[#E6ECF5] rounded-xl text-xs"
+                      >
+                        <option value="STUDENT">STUDENT</option>
+                        <option value="ORGANIZATION">ORGANIZATION</option>
+                        <option value="CURATOR">CURATOR</option>
+                        <option value="ADMIN">ADMIN</option>
+                      </select>
+                    </td>
+                    <td className="py-3 px-4">
+                      <span
+                        className={`font-semibold ${
+                          u.active ? 'text-[#14533C]' : 'text-[#B42318]'
+                        }`}
+                      >
+                        {u.active ? 'Compte actif' : 'Désactivé'}
+                      </span>
+                    </td>
+                    <td className="py-3 px-4">
+                      <Button
+                        variant="secondary"
+                        size="sm"
+                        onClick={() => toggleUserActiveStatus(u.id)}
+                      >
+                        {u.active ? 'Désactiver' : 'Réactiver'}
+                      </Button>
+                    </td>
+                  </tr>
+                );
+              })}
             </tbody>
           </table>
         </div>
@@ -264,10 +320,13 @@ export const AdminUsersPage: React.FC = () => {
  */
 export const AdminOrganizationsPage: React.FC = () => {
   const {
+    users,
     organizations,
     partnerRequests = [],
     verifyOrganizationAccount,
     decidePartnerOrganizationRequest,
+    recordAdminDocumentAccess,
+    showToast,
   } = useApp();
 
   const [searchQuery, setSearchQuery] = useState('');
@@ -275,8 +334,28 @@ export const AdminOrganizationsPage: React.FC = () => {
   const [countryFilter, setCountryFilter] = useState<string>('TOUS');
   const [typeFilter, setTypeFilter] = useState<string>('TOUS');
 
-  const [previewDoc, setPreviewDoc] =
-    useState<PartnerSupportingDocument | null>(null);
+  const [previewDoc, setPreviewDoc] = useState<{
+    requestId: string;
+    doc: PartnerSupportingDocument;
+  } | null>(null);
+
+  const handleAdminInspectDocument = (
+    requestId: string,
+    doc: PartnerSupportingDocument
+  ) => {
+    recordAdminDocumentAccess(requestId, doc, 'PREVIEW');
+    setPreviewDoc({ requestId, doc });
+  };
+
+  const handleAdminDownloadDocument = (
+    requestId: string,
+    doc: PartnerSupportingDocument
+  ) => {
+    recordAdminDocumentAccess(requestId, doc, 'DOWNLOAD');
+    showToast(
+      `Téléchargement sécurisé audité (PARTNERSHIP_DOCUMENT_ACCESSED) : ${doc.fileName}`
+    );
+  };
 
   // État de la modale de confirmation obligatoire avant toute décision sensible
   const [decisionModal, setDecisionModal] = useState<{
@@ -572,9 +651,14 @@ export const AdminOrganizationsPage: React.FC = () => {
                   </div>
 
                   <div className="rounded-xl border border-[#E6ECF5] bg-[#F8FAFD] p-3.5 space-y-2">
-                    <h4 className="font-extrabold uppercase tracking-wider text-[11px] text-[#203454]">
-                      Justificatifs transmis ({req.documents.length})
-                    </h4>
+                    <div className="flex items-center justify-between">
+                      <h4 className="font-extrabold uppercase tracking-wider text-[11px] text-[#203454]">
+                        Justificatifs confidentiels ({req.documents.length})
+                      </h4>
+                      <span className="inline-flex items-center gap-1 text-[10px] font-bold text-[#14533C]">
+                        <Lock className="h-3 w-3" /> Accès audité
+                      </span>
+                    </div>
                     {req.documents.length === 0 ? (
                       <p className="text-[#9A3412]">
                         Aucun document justificatif joint.
@@ -592,13 +676,28 @@ export const AdminOrganizationsPage: React.FC = () => {
                                 {doc.fileName}
                               </span>
                             </div>
-                            <button
-                              type="button"
-                              onClick={() => setPreviewDoc(doc)}
-                              className="inline-flex items-center gap-1 rounded bg-[#EBF0FF] px-2 py-0.5 text-[11px] font-bold text-[#3457D5] hover:bg-[#3457D5] hover:text-white transition-colors shrink-0 ml-2 cursor-pointer"
-                            >
-                              <Eye className="h-3 w-3" /> Examiner
-                            </button>
+                            <div className="flex items-center gap-1.5 shrink-0 ml-2">
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  handleAdminInspectDocument(req.id, doc)
+                                }
+                                className="inline-flex items-center gap-1 rounded bg-[#EBF0FF] px-2 py-0.5 text-[11px] font-bold text-[#3457D5] hover:bg-[#3457D5] hover:text-white transition-colors cursor-pointer"
+                                data-testid={`admin-inspect-doc-${doc.id}`}
+                              >
+                                <Eye className="h-3 w-3" /> Examiner
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  handleAdminDownloadDocument(req.id, doc)
+                                }
+                                className="inline-flex items-center gap-1 rounded border border-[#DCE6F7] bg-[#F8FAFD] px-2 py-0.5 text-[11px] font-bold text-[#203454] hover:border-[#3457D5] hover:text-[#3457D5] transition-colors cursor-pointer"
+                                data-testid={`admin-download-doc-${doc.id}`}
+                              >
+                                <Download className="h-3 w-3" /> Télécharger
+                              </button>
+                            </div>
                           </div>
                         ))}
                       </div>
@@ -644,82 +743,138 @@ export const AdminOrganizationsPage: React.FC = () => {
         )}
       </section>
 
-      {/* SECTION 2 : RÉPERTOIRE DES ORGANISMES DÉJÀ ENREGISTRÉS */}
+      {/* SECTION 2 : RÉPERTOIRE DES ORGANISMES DÉJÀ ENREGISTRÉS & REPRÉSENTANTS (OrganizationMembership) */}
       <section className="space-y-4 pt-4 border-t border-[#E6ECF5]">
         <h2 className="text-base sm:text-lg font-bold text-[#203454]">
-          Répertoire des organismes enregistrés ({organizations.length})
+          Répertoire des organismes enregistrés & Représentants ({organizations.length})
         </h2>
         <div className="space-y-4">
-          {organizations.map((org) => (
-            <Panel
-              key={org.id}
-              title={org.officialName}
-              subtitle={`${org.type} · ${org.country} · Agrément : ${org.registrationNumber}`}
-              headerRight={
-                <span className="px-2.5 py-1 rounded bg-[#3457D5]/10 text-[#203454] font-semibold text-xs">
-                  Statut : {org.verificationStatus}
-                </span>
-              }
-            >
-              <div className="space-y-3 text-xs">
-                <p className="text-[#69768C]">{org.description}</p>
-                <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[#E6ECF5]">
-                  <span className="text-[#253047]">
-                    Contact : <strong>{org.contactPersonName}</strong> (
-                    {org.contactEmail})
+          {organizations.map((org) => {
+            const orgMembers = users.flatMap((u) =>
+              (u.organizationMemberships || [])
+                .filter((m) => m.organizationId === org.id)
+                .map((m) => ({
+                  ...m,
+                  userFullName: u.fullName,
+                  userEmail: u.email,
+                }))
+            );
+            return (
+              <Panel
+                key={org.id}
+                title={org.officialName}
+                subtitle={`${org.type} · ${org.country} · Agrément : ${org.registrationNumber}`}
+                headerRight={
+                  <span className="px-2.5 py-1 rounded bg-[#3457D5]/10 text-[#203454] font-semibold text-xs">
+                    Statut : {org.verificationStatus}
                   </span>
-                  <div className="flex items-center gap-2">
-                    <Button
-                      variant="primary"
-                      size="sm"
-                      onClick={() =>
-                        verifyOrganizationAccount(org.id, 'VERIFIED')
-                      }
-                    >
-                      Approuver & Vérifier
-                    </Button>
-                    <Button
-                      variant="secondary"
-                      size="sm"
-                      onClick={() =>
-                        verifyOrganizationAccount(org.id, 'SUSPENDED')
-                      }
-                    >
-                      Suspendre
-                    </Button>
-                    <Button
-                      variant="danger"
-                      size="sm"
-                      onClick={() =>
-                        verifyOrganizationAccount(org.id, 'REJECTED')
-                      }
-                    >
-                      Rejeter
-                    </Button>
+                }
+              >
+                <div className="space-y-3 text-xs">
+                  <p className="text-[#69768C]">{org.description}</p>
+
+                  {/* Représentants rattachés via OrganizationMembership */}
+                  <div className="rounded-xl border border-[#E6ECF5] bg-[#F8FAFD] p-3 space-y-1.5">
+                    <div className="flex items-center gap-1.5 font-bold text-[#203454]">
+                      <Users className="h-3.5 w-3.5 text-[#3457D5]" />
+                      <span>
+                        Représentants rattachés (OrganizationMembership :{' '}
+                        {orgMembers.length})
+                      </span>
+                    </div>
+                    {orgMembers.length === 0 ? (
+                      <p className="text-[#69768C] text-[11px]">
+                        Contact déclaré : {org.contactPersonName} ({org.contactEmail})
+                      </p>
+                    ) : (
+                      <div className="flex flex-wrap gap-2">
+                        {orgMembers.map((mem) => (
+                          <div
+                            key={mem.membershipId}
+                            className="inline-flex items-center gap-2 rounded-lg border border-[#DCE6F7] bg-white px-2.5 py-1 text-[11px]"
+                          >
+                            <span className="rounded bg-[#DDF5EB] px-1.5 py-0.5 font-mono font-bold text-[#14533C]">
+                              {mem.memberRole}
+                            </span>
+                            <span className="font-bold text-[#203454]">
+                              {mem.userFullName}
+                            </span>
+                            <span className="text-[#69768C]">
+                              ({mem.roleTitle || mem.userEmail})
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[#E6ECF5]">
+                    <span className="text-[#253047]">
+                      Contact : <strong>{org.contactPersonName}</strong> (
+                      {org.contactEmail})
+                    </span>
+                    <div className="flex items-center gap-2">
+                      <Button
+                        variant="primary"
+                        size="sm"
+                        onClick={() =>
+                          verifyOrganizationAccount(org.id, 'VERIFIED')
+                        }
+                      >
+                        Approuver & Vérifier
+                      </Button>
+                      <Button
+                        variant="secondary"
+                        size="sm"
+                        onClick={() =>
+                          verifyOrganizationAccount(org.id, 'SUSPENDED')
+                        }
+                      >
+                        Suspendre
+                      </Button>
+                      <Button
+                        variant="danger"
+                        size="sm"
+                        onClick={() =>
+                          verifyOrganizationAccount(org.id, 'REJECTED')
+                        }
+                      >
+                        Rejeter
+                      </Button>
+                    </div>
                   </div>
                 </div>
-              </div>
-            </Panel>
-          ))}
+              </Panel>
+            );
+          })}
         </div>
       </section>
 
-      {/* Modale d'aperçu confidentiel des pièces justificatives */}
+      {/* Modale d'aperçu confidentiel des pièces justificatives (accès audité) */}
       {previewDoc && (
         <Modal
           isOpen={Boolean(previewDoc)}
           onClose={() => setPreviewDoc(null)}
-          title={`Examen de pièce justificative : ${previewDoc.fileName}`}
+          title={`Examen de pièce justificative : ${previewDoc.doc.fileName}`}
         >
           <div className="space-y-4 text-xs">
+            <div className="rounded-xl border border-[#A7E3C9] bg-[#DDF5EB]/50 p-3 text-[#14533C] flex items-center justify-between gap-2">
+              <span className="font-bold flex items-center gap-1.5">
+                <Lock className="h-3.5 w-3.5" />
+                Accès confidentiel journalisé (PARTNERSHIP_DOCUMENT_ACCESSED)
+              </span>
+              <code className="font-mono text-[11px]">
+                GET /partner-organization-requests/{previewDoc.requestId}/documents/{previewDoc.doc.id}
+              </code>
+            </div>
             <div className="rounded-xl border border-[#DCE6F7] bg-[#F8FAFD] p-3.5 space-y-1">
               <p className="font-bold text-[#203454]">
-                Fichier : {previewDoc.fileName} (
-                {Math.round(previewDoc.sizeBytes / 1024)} Ko)
+                Fichier : {previewDoc.doc.fileName} (
+                {Math.round(previewDoc.doc.sizeBytes / 1024)} Ko)
               </p>
               <p className="text-[#69768C]">
-                Téléversé le {previewDoc.uploadedAt} · Type :{' '}
-                {previewDoc.mimeType}
+                Téléversé le {previewDoc.doc.uploadedAt} · Type :{' '}
+                {previewDoc.doc.mimeType}
               </p>
             </div>
             <div className="rounded-xl border border-[#E6ECF5] bg-white p-4 space-y-2">
@@ -728,8 +883,22 @@ export const AdminOrganizationsPage: React.FC = () => {
                 <span>Synthèse du document certifié</span>
               </div>
               <p className="text-[#203454] leading-relaxed">
-                {previewDoc.confidentialPreviewSummary}
+                {previewDoc.doc.confidentialPreviewSummary}
               </p>
+            </div>
+            <div className="flex justify-end">
+              <Button
+                variant="secondary"
+                size="sm"
+                onClick={() =>
+                  handleAdminDownloadDocument(
+                    previewDoc.requestId,
+                    previewDoc.doc
+                  )
+                }
+              >
+                Télécharger une copie sécurisée (/content)
+              </Button>
             </div>
           </div>
         </Modal>
@@ -1772,32 +1941,225 @@ export const AdminSubscriptionsPage: React.FC = () => {
   );
 };
 
+const ALL_AUDIT_ACTIONS: AuditActionType[] = [
+  'CURATION_DECISION',
+  'ORG_VERIFICATION',
+  'PRIVACY_CONSENT',
+  'CAMPAIGN_PUBLISHED',
+  'AWARD_DECISION',
+  'ACCOUNT_STATUS',
+  'EMAIL_VERIFIED',
+  'PARTNERSHIP_SUBMITTED',
+  'PARTNERSHIP_REVIEW_STARTED',
+  'PARTNERSHIP_MORE_INFO_REQUESTED',
+  'PARTNERSHIP_APPROVED',
+  'PARTNERSHIP_REJECTED',
+  'PARTNERSHIP_DOCUMENT_ACCESSED',
+  'USER_ROLE_CHANGED',
+  'ORG_MEMBERSHIP_CHANGED',
+];
+
+const ALL_AUDIT_TARGETS: AuditTargetType[] = [
+  'USER',
+  'ORGANIZATION',
+  'ORGANIZATION_MEMBERSHIP',
+  'PARTNERSHIP_REQUEST',
+  'PARTNERSHIP_DOCUMENT',
+  'SCHOLARSHIP',
+  'APPLICATION',
+  'SYSTEM',
+];
+
+const ALL_AUDIT_ACTORS: AuditActorRole[] = [
+  'STUDENT',
+  'ORGANIZATION',
+  'CURATOR',
+  'ADMIN',
+  'SYSTEM',
+];
+
 export const AdminAuditLogsPage: React.FC = () => {
   const { auditLogs } = useApp();
 
+  const [actionFilter, setActionFilter] = useState<string>('TOUS');
+  const [targetFilter, setTargetFilter] = useState<string>('TOUS');
+  const [actorRoleFilter, setActorRoleFilter] = useState<string>('TOUS');
+  const [searchQuery, setSearchQuery] = useState<string>('');
+
+  const filteredLogs = useMemo(() => {
+    return auditLogs.filter((log) => {
+      if (actionFilter !== 'TOUS' && log.actionType !== actionFilter)
+        return false;
+      if (
+        targetFilter !== 'TOUS' &&
+        (log.targetType || 'SYSTEM') !== targetFilter
+      )
+        return false;
+      if (actorRoleFilter !== 'TOUS' && log.actorRole !== actorRoleFilter)
+        return false;
+      if (searchQuery.trim()) {
+        const q = searchQuery.trim().toLowerCase();
+        const hay = `${log.actorName} ${log.targetLabel} ${log.targetId || ''} ${log.correlationId || ''} ${log.details} ${log.reason || ''}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+  }, [auditLogs, actionFilter, targetFilter, actorRoleFilter, searchQuery]);
+
   return (
-    <div className="space-y-6">
+    <div className="space-y-6" data-testid="admin-audit-logs-page">
       <PageHeader
-        kicker="CONFORMITÉ & TRAÇABILITÉ"
-        title="Journaux d’audit de la plateforme"
-        subtitle="Historique horodaté des décisions d’accréditation, de curation, d’attribution et de consentement (Loi n° 2024/017)."
+        kicker="CONFORMITÉ, SÉCURITÉ & TRAÇABILITÉ (OPENAPI 1.2.0)"
+        title="Journaux d’audit synchronisés (15 actions · 8 cibles · 5 rôles d’acteurs)"
+        subtitle="Traçabilité complète : actorUserId, actorRolesSnapshot, targetType, targetId, previousState -> newState, reason et correlationId (Loi n° 2024/017)."
       />
 
-      <Panel noPadding>
+      {/* Barre de filtres conforme à GET /admin/audit-logs */}
+      <div className="rounded-2xl border border-[#E6ECF5] bg-white p-4 shadow-xs grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
+        <div>
+          <label
+            htmlFor="audit-action-filter"
+            className="block font-bold text-[#203454] mb-1"
+          >
+            Action auditée (15 types)
+          </label>
+          <select
+            id="audit-action-filter"
+            value={actionFilter}
+            onChange={(e) => setActionFilter(e.target.value)}
+            className="w-full rounded-xl border border-[#E6ECF5] bg-[#F8FAFD] px-3 py-2 font-mono text-xs text-[#203454]"
+          >
+            <option value="TOUS">Toutes les actions ({ALL_AUDIT_ACTIONS.length})</option>
+            {ALL_AUDIT_ACTIONS.map((act) => (
+              <option key={act} value={act}>
+                {act}
+              </option>
+            ))}
+          </select>
+        </div>
+
+        <div>
+          <label
+            htmlFor="audit-target-filter"
+            className="block font-bold text-[#203454] mb-1"
+          >
+            Catégorie de ressource (8 cibles)
+          </label>
+          <select
+            id="audit-target-filter"
+            value={targetFilter}
+            onChange={(e) => setTargetFilter(e.target.value)}
+            className="w-full rounded-xl border border-[#E6ECF5] bg-[#F8FAFD] px-3 py-2 font-mono text-xs text-[#203454]"
+          >
+            <option value="TOUS">Toutes les ressources ({ALL_AUDIT_TARGETS.length})</option>
+            {ALL_AUDIT_TARGETS.map((tgt) => (
+              <option key={tgt} value={tgt}>
+                {tgt}
+              </option>
+            ))}
+          </select>
+        </div>
+
+        <div>
+          <label
+            htmlFor="audit-actor-filter"
+            className="block font-bold text-[#203454] mb-1"
+          >
+            Rôle d’acteur (inclut SYSTEM)
+          </label>
+          <select
+            id="audit-actor-filter"
+            value={actorRoleFilter}
+            onChange={(e) => setActorRoleFilter(e.target.value)}
+            className="w-full rounded-xl border border-[#E6ECF5] bg-[#F8FAFD] px-3 py-2 font-mono text-xs text-[#203454]"
+          >
+            <option value="TOUS">Tous les acteurs ({ALL_AUDIT_ACTORS.length})</option>
+            {ALL_AUDIT_ACTORS.map((role) => (
+              <option key={role} value={role}>
+                {role}
+              </option>
+            ))}
+          </select>
+        </div>
+
+        <div>
+          <label
+            htmlFor="audit-search-input"
+            className="block font-bold text-[#203454] mb-1"
+          >
+            Recherche (correlationId, cible, acteur)
+          </label>
+          <input
+            id="audit-search-input"
+            type="text"
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            placeholder="Ex: corr-, doc-preq, MINAT..."
+            className="w-full rounded-xl border border-[#E6ECF5] bg-[#F8FAFD] px-3 py-2 text-xs text-[#203454]"
+          />
+        </div>
+      </div>
+
+      <Panel
+        title={`Entrées du journal d’audit (${filteredLogs.length})`}
+        subtitle="Note d’architecture : SYSTEM est exclusivement un rôle d’acteur technique d’audit (AuditActorRole) et jamais un rôle utilisateur (UserRole)."
+        noPadding
+      >
         <div className="divide-y divide-[#E6ECF5] text-xs">
-          {auditLogs.map((log) => (
+          {filteredLogs.map((log) => (
             <div
               key={log.id}
-              className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-2"
+              className="p-4 space-y-2 hover:bg-[#F8FAFD] transition-colors"
+              data-testid={`audit-log-entry-${log.actionType}`}
             >
-              <div className="space-y-0.5">
-                <div className="font-semibold text-[#203454]">
-                  [{log.actionType}] {log.targetLabel}
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="rounded-lg bg-[#203454] px-2.5 py-0.5 font-mono text-[11px] font-bold text-white">
+                    {log.actionType}
+                  </span>
+                  {log.targetType && (
+                    <span className="rounded-lg bg-[#EBF0FF] px-2 py-0.5 font-mono text-[11px] font-bold text-[#3457D5]">
+                      {log.targetType}
+                      {log.targetId ? ` · ${log.targetId}` : ''}
+                    </span>
+                  )}
+                  <span className="font-bold text-[#203454]">
+                    {log.targetLabel}
+                  </span>
                 </div>
-                <div className="text-[#253047]">{log.details}</div>
+                <div className="text-[#69768C] font-mono tabular-nums shrink-0 text-[11px]">
+                  {log.timestamp} ·{' '}
+                  <strong className="text-[#203454]">{log.actorName}</strong> (
+                  {log.actorRole})
+                </div>
               </div>
-              <div className="text-[#69768C] font-mono tabular-nums shrink-0">
-                {log.timestamp} · {log.actorName} ({log.actorRole})
+
+              <div className="text-[#253047]">{log.details}</div>
+
+              <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-[#69768C] font-mono pt-1">
+                {(log.previousState || log.newState) && (
+                  <span>
+                    Transition :{' '}
+                    <strong className="text-[#203454]">
+                      {log.previousState || 'NULL'} → {log.newState || 'NULL'}
+                    </strong>
+                  </span>
+                )}
+                {log.reason && (
+                  <span>
+                    Motif : <strong className="text-[#253047]">{log.reason}</strong>
+                  </span>
+                )}
+                {log.actorRolesSnapshot && log.actorRolesSnapshot.length > 0 && (
+                  <span>
+                    Snapshot rôles : [{log.actorRolesSnapshot.join(', ')}]
+                  </span>
+                )}
+                {log.correlationId && (
+                  <span className="text-[#3457D5]">
+                    correlationId: {log.correlationId}
+                  </span>
+                )}
               </div>
             </div>
           ))}
@@ -1818,15 +2180,15 @@ export const AdminSettingsPage: React.FC = () => {
   return (
     <div className="space-y-6">
       <PageHeader
-        kicker="CONFIGURATION TECHNIQUE & CONFORMITÉ"
-        title="Paramètres de la plateforme"
-        subtitle="Préparation à la connexion vers l’API REST Java Spring Boot / PostgreSQL selon le contrat OpenAPI 1.1."
+        kicker="CONFIGURATION TECHNIQUE & STACK OFFICIELLE"
+        title="Paramètres de la plateforme & Contrat OpenAPI 1.2.0"
+        subtitle="Alignement Contract-First avec le monolithe modulaire Java 21 / Spring Boot 4.2.0 / PostgreSQL 17."
       />
 
       {/* Panneau de pilotage du mode API (Mock vs Real Spring Boot) */}
       <Panel
-        title="Mode d’intégration API (Contrat OpenAPI 1.1.0)"
-        subtitle="Basculez entre le mode Démonstration (Mock local par défaut) et le futur serveur Java Spring Boot, avec retour immédiat en 1 clic."
+        title="Mode d’intégration API (Contrat OpenAPI 1.2.0)"
+        subtitle="Basculez entre le mode Démonstration (Mock local par défaut) et le serveur Java Spring Boot 4.2.0, avec retour immédiat en 1 clic."
       >
         <div className="space-y-4 text-xs text-[#253047]">
           <div className="flex flex-wrap items-center justify-between gap-3 p-3.5 rounded-xl bg-[#F8FAFD] border border-[#E6ECF5]">
@@ -1836,7 +2198,7 @@ export const AdminSettingsPage: React.FC = () => {
                 <span className="px-2 py-0.5 rounded bg-[#3457D5]/10 text-[#3457D5] font-mono">
                   {apiConfig.mode === 'mock'
                     ? 'mock (Données de démonstration locales)'
-                    : 'real (API REST Spring Boot)'}
+                    : 'real (API REST Spring Boot 4.2.0)'}
                 </span>
               </div>
               <div className="text-[#69768C] mt-1">
@@ -1849,6 +2211,14 @@ export const AdminSettingsPage: React.FC = () => {
               </div>
             </div>
             <div className="flex items-center gap-2">
+              <a
+                href="/SCHOLARFIND_API_Contrat_1.2_compatible.yaml"
+                download="SCHOLARFIND_API_Contrat_1.2_compatible.yaml"
+                className="inline-flex items-center gap-1.5 rounded-xl border border-[#3457D5] bg-[#EBF0FF] px-3 py-1.5 text-xs font-bold text-[#3457D5] hover:bg-[#3457D5] hover:text-white transition-colors"
+              >
+                <Download className="h-3.5 w-3.5" />
+                Télécharger OpenAPI 1.2.0 (.yaml)
+              </a>
               {apiConfig.mode !== 'mock' ? (
                 <Button
                   variant="primary"
@@ -1872,20 +2242,19 @@ export const AdminSettingsPage: React.FC = () => {
       </Panel>
 
       <Panel
-        title="Environnement de démonstration et stockage local"
-        subtitle="Séparation claire entre la simulation frontend et la sécurité backend"
+        title="Stack Backend Officielle & Sécurité Applicative"
+        subtitle="Spécifications techniques de référence du contrat OpenAPI 1.2.0"
       >
         <div className="space-y-4 text-xs text-[#253047] leading-relaxed">
           <p>
-            Cette application frontend fonctionne actuellement avec une couche
-            de services locale persistée afin de permettre le test complet des 4
-            espaces utilisateurs sans serveur externe.
+            Le contrat OpenAPI v1.2.0 est aligné sur l’architecture backend officielle de SCHOLARFIND :{' '}
+            <strong>
+              Java 21 · Spring Boot 4.2.0 · Spring Security · Jackson 3 · PostgreSQL 17 · Liquibase · Lombok · MapStruct
+            </strong>{' '}
+            (Architecture monolithe modulaire, approche Contract-First et méthodologie TDD).
           </p>
           <p>
-            En production, l’authentification JWT, le chiffrement des données à
-            caractère personnel (Loi camerounaise n° 2024/017 du 23 décembre
-            2024) et le moteur de règles seront exécutés côté serveur sous{' '}
-            <strong>Java 21 + Spring Boot 3 + PostgreSQL</strong>.
+            L’authentification JWT, la rotation et révocation des refresh tokens (cookie HttpOnly, Secure, SameSite=Strict), la protection CSRF/CORS, le chiffrement des données à caractère personnel (Loi camerounaise n° 2024/017 du 23 décembre 2024) et l’audit systématique des accès aux pièces justificatives confidentielles sont appliqués de bout en bout.
           </p>
           <div>
             <Button variant="danger" size="sm" onClick={resetDemoData}>

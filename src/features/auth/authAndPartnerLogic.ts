@@ -1,5 +1,5 @@
 import { ApiOrganizationType } from '../../api/openapi.types';
-import { UserRole } from '../../types';
+import { OrganizationMembership, UserAccount, UserRole } from '../../types';
 
 /**
  * Niveau de robustesse d'un mot de passe pour l'inscription et la réinitialisation
@@ -176,8 +176,8 @@ export function getPartnerRequestStatusLabel(status: PartnerRequestStatus): stri
 }
 
 /**
- * Indique si une nouvelle soumission est bloquée (empêche les soumissions multiples
- * lorsqu'une demande est déjà soumise, en cours de vérification ou approuvée).
+ * Indique si une nouvelle soumission est bloquée pour la demande courante
+ * (empêche les soumissions multiples lorsqu'une demande est déjà soumise, en cours de vérification ou approuvée).
  */
 export function isPartnerSubmissionLocked(status?: PartnerRequestStatus): boolean {
   if (!status) return false;
@@ -186,6 +186,176 @@ export function isPartnerSubmissionLocked(status?: PartnerRequestStatus): boolea
     status === 'UNDER_REVIEW' ||
     status === 'APPROVED'
   );
+}
+
+/**
+ * Vérifie les prérequis métier de soumission finale d'une demande de partenariat (OpenAPI v1.2.0) :
+ * 1. L'adresse email de l'utilisateur DOIT être vérifiée (`emailVerified === true`).
+ * 2. Empêche les doublons de soumission active ou déjà approuvée pour le même organisme (`legalRegistrationNumber`).
+ * 3. Autorise une nouvelle demande corrigée après un refus (`REJECTED`).
+ * 4. Autorise la soumission d'une demande pour représenter un AUTRE organisme même si un premier organisme est déjà `APPROVED`.
+ */
+export function canSubmitPartnerOrganizationRequest(params: {
+  emailVerified: boolean;
+  existingRequests: {
+    id?: string;
+    status: PartnerRequestStatus;
+    legalRegistrationNumber: string;
+    organizationName?: string;
+  }[];
+  currentRequestId?: string;
+  targetLegalRegistrationNumber?: string;
+}): {
+  allowed: boolean;
+  code?: 'EMAIL_NOT_VERIFIED' | 'DUPLICATE_ACTIVE_REQUEST' | 'ALREADY_REPRESENTING_ORG';
+  reason?: string;
+} {
+  if (!params.emailVerified) {
+    return {
+      allowed: false,
+      code: 'EMAIL_NOT_VERIFIED',
+      reason:
+        'Veuillez vérifier votre adresse email avant de soumettre officiellement une demande de partenariat (la sauvegarde en brouillon reste autorisée).',
+    };
+  }
+
+  const normalizedReg = (params.targetLegalRegistrationNumber || '').trim().toLowerCase();
+
+  for (const req of params.existingRequests) {
+    const sameId = params.currentRequestId && req.id === params.currentRequestId;
+    const sameOrg =
+      normalizedReg.length > 0 &&
+      req.legalRegistrationNumber.trim().toLowerCase() === normalizedReg;
+
+    if (sameId) {
+      if (req.status === 'SUBMITTED' || req.status === 'UNDER_REVIEW') {
+        return {
+          allowed: false,
+          code: 'DUPLICATE_ACTIVE_REQUEST',
+          reason: 'Cette demande est déjà soumise et en cours d’examen.',
+        };
+      }
+      if (req.status === 'APPROVED') {
+        return {
+          allowed: false,
+          code: 'ALREADY_REPRESENTING_ORG',
+          reason: 'Cette demande a déjà été approuvée.',
+        };
+      }
+    } else if (sameOrg) {
+      if (
+        req.status === 'SUBMITTED' ||
+        req.status === 'UNDER_REVIEW' ||
+        req.status === 'MORE_INFO_REQUIRED'
+      ) {
+        return {
+          allowed: false,
+          code: 'DUPLICATE_ACTIVE_REQUEST',
+          reason:
+            'Vous avez déjà une demande en cours de traitement pour cet organisme.',
+        };
+      }
+      if (req.status === 'APPROVED') {
+        return {
+          allowed: false,
+          code: 'ALREADY_REPRESENTING_ORG',
+          reason: 'Vous êtes déjà rattaché comme représentant actif de cet organisme.',
+        };
+      }
+    }
+  }
+
+  return { allowed: true };
+}
+
+/**
+ * Valide le changement d'espace de travail (`POST /auth/workspace/switch` - OpenAPI v1.2.0).
+ * - Ne confère JAMAIS de nouveaux droits : `targetRole` doit figurer dans `grantedRoles`.
+ * - Si `targetRole === 'ORGANIZATION'`, résout ou vérifie l'appartenance active (`OrganizationMembership` avec `status === 'ACTIVE'`).
+ */
+export function validateWorkspaceSwitch(params: {
+  grantedRoles: UserRole[];
+  organizationMemberships: OrganizationMembership[];
+  targetRole: 'STUDENT' | 'ORGANIZATION';
+  organizationId?: string;
+}): {
+  allowed: boolean;
+  resolvedOrganizationId?: string;
+  resolvedMembership?: OrganizationMembership;
+  errorCode?: 'ROLE_NOT_GRANTED' | 'NO_ACTIVE_ORG_MEMBERSHIP' | 'ORG_MEMBERSHIP_NOT_FOUND';
+  reason?: string;
+} {
+  if (!params.grantedRoles.includes(params.targetRole)) {
+    return {
+      allowed: false,
+      errorCode: 'ROLE_NOT_GRANTED',
+      reason: `Le rôle ${params.targetRole} ne figure pas dans vos rôles attribués (grantedRoles).`,
+    };
+  }
+
+  if (params.targetRole === 'STUDENT') {
+    return { allowed: true };
+  }
+
+  const activeMemberships = params.organizationMemberships.filter(
+    (m) => m.status === 'ACTIVE'
+  );
+
+  if (activeMemberships.length === 0) {
+    return {
+      allowed: false,
+      errorCode: 'NO_ACTIVE_ORG_MEMBERSHIP',
+      reason: 'Aucune appartenance active à un organisme partenaire n’est rattachée à votre compte.',
+    };
+  }
+
+  if (params.organizationId) {
+    const found = activeMemberships.find(
+      (m) => m.organizationId === params.organizationId
+    );
+    if (!found) {
+      return {
+        allowed: false,
+        errorCode: 'ORG_MEMBERSHIP_NOT_FOUND',
+        reason: `Vous ne disposez d'aucune appartenance active pour l'organisme ${params.organizationId}.`,
+      };
+    }
+    return {
+      allowed: true,
+      resolvedOrganizationId: found.organizationId,
+      resolvedMembership: found,
+    };
+  }
+
+  return {
+    allowed: true,
+    resolvedOrganizationId: activeMemberships[0].organizationId,
+    resolvedMembership: activeMemberships[0],
+  };
+}
+
+/**
+ * Synchronise les champs dépréciés `role` et `linkedEntityId` à partir de `activeRole`, `studentProfileId` et `activeOrganizationId`.
+ */
+export function deriveLegacyUserAccountFields<
+  T extends Pick<
+    UserAccount,
+    'activeRole' | 'studentProfileId' | 'activeOrganizationId'
+  > & { role?: UserRole; linkedEntityId?: string }
+>(account: T): T & { role: UserRole; linkedEntityId: string } {
+  const effectiveRole: UserRole = account.activeRole || account.role || 'STUDENT';
+  const derivedLinkedEntityId =
+    effectiveRole === 'ORGANIZATION'
+      ? account.activeOrganizationId ?? account.linkedEntityId
+      : effectiveRole === 'STUDENT'
+      ? account.studentProfileId ?? account.linkedEntityId
+      : account.linkedEntityId;
+
+  return {
+    ...account,
+    role: effectiveRole,
+    linkedEntityId: derivedLinkedEntityId || '',
+  };
 }
 
 /**

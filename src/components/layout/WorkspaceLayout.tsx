@@ -109,11 +109,16 @@ export const WorkspaceLayout: React.FC<{ workspaceRole: UserRole }> = ({
     navigate('/');
   };
 
+  const activeOrgMemberships = (currentUser.organizationMemberships || []).filter(
+    (m) => m.status === 'ACTIVE'
+  );
+
   const handleAuthorizedWorkspaceSwitch = (
-    targetRole: 'STUDENT' | 'ORGANIZATION'
+    targetRole: 'STUDENT' | 'ORGANIZATION',
+    organizationId?: string
   ) => {
     setAvatarDropdownOpen(false);
-    if (switchAuthorizedWorkspace(targetRole)) {
+    if (switchAuthorizedWorkspace(targetRole, organizationId)) {
       navigate(
         targetRole === 'ORGANIZATION'
           ? '/organisme/tableau-de-bord'
@@ -881,26 +886,82 @@ export const WorkspaceLayout: React.FC<{ workspaceRole: UserRole }> = ({
                     </div>
                   </div>
 
-                  {/* Option de basculement d'espace si la demande d'organisme partenaire est approuvée */}
+                  {/* Option de basculement d'espace multi-rôles & multi-organismes (POST /auth/workspace/switch) */}
                   {hasDualStudentOrgAccess && (
-                    <div className="pb-1 mb-1 border-b border-[#E6ECF5]">
-                      <button
-                        type="button"
-                        role="menuitem"
-                        onClick={() =>
-                          handleAuthorizedWorkspaceSwitch(
-                            workspaceRole === 'STUDENT' ? 'ORGANIZATION' : 'STUDENT'
-                          )
-                        }
-                        className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-bold text-[#14533C] bg-[#DDF5EB]/60 hover:bg-[#DDF5EB] transition-colors cursor-pointer text-left"
-                      >
-                        <Repeat className="w-4 h-4 shrink-0" />
-                        <span>
-                          {workspaceRole === 'STUDENT'
-                            ? 'Basculer vers l’Espace Organisme'
-                            : 'Basculer vers l’Espace Étudiant'}
-                        </span>
-                      </button>
+                    <div className="pb-1.5 mb-1 border-b border-[#E6ECF5] space-y-1">
+                      {workspaceRole !== 'STUDENT' && (
+                        <button
+                          type="button"
+                          role="menuitem"
+                          onClick={() => handleAuthorizedWorkspaceSwitch('STUDENT')}
+                          className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-bold text-[#3457D5] bg-[#EBF0FF]/70 hover:bg-[#EBF0FF] transition-colors cursor-pointer text-left"
+                        >
+                          <Repeat className="w-4 h-4 shrink-0" />
+                          <span>Basculer vers l’Espace Étudiant</span>
+                        </button>
+                      )}
+
+                      {activeOrgMemberships.length > 0 ? (
+                        activeOrgMemberships.map((mem) => {
+                          const isCurrentOrg =
+                            workspaceRole === 'ORGANIZATION' &&
+                            currentOrganization.id === mem.organizationId;
+                          return (
+                            <button
+                              key={mem.membershipId}
+                              type="button"
+                              role="menuitem"
+                              onClick={() =>
+                                handleAuthorizedWorkspaceSwitch(
+                                  'ORGANIZATION',
+                                  mem.organizationId
+                                )
+                              }
+                              className={`w-full flex items-center justify-between gap-2 px-3 py-2 rounded-xl text-xs font-bold transition-colors cursor-pointer text-left ${
+                                isCurrentOrg
+                                  ? 'bg-[#14533C] text-white'
+                                  : 'text-[#14533C] bg-[#DDF5EB]/60 hover:bg-[#DDF5EB]'
+                              }`}
+                            >
+                              <span className="flex items-center gap-2 min-w-0">
+                                <Building2 className="w-3.5 h-3.5 shrink-0" />
+                                <span className="truncate">
+                                  {mem.organizationName}
+                                </span>
+                              </span>
+                              <span
+                                className={`shrink-0 rounded px-1.5 py-0.5 text-[10px] font-mono ${
+                                  isCurrentOrg
+                                    ? 'bg-white/20 text-white'
+                                    : 'bg-white text-[#14533C]'
+                                }`}
+                              >
+                                {mem.memberRole}
+                              </span>
+                            </button>
+                          );
+                        })
+                      ) : (
+                        <button
+                          type="button"
+                          role="menuitem"
+                          onClick={() =>
+                            handleAuthorizedWorkspaceSwitch(
+                              workspaceRole === 'STUDENT'
+                                ? 'ORGANIZATION'
+                                : 'STUDENT'
+                            )
+                          }
+                          className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-bold text-[#14533C] bg-[#DDF5EB]/60 hover:bg-[#DDF5EB] transition-colors cursor-pointer text-left"
+                        >
+                          <Repeat className="w-4 h-4 shrink-0" />
+                          <span>
+                            {workspaceRole === 'STUDENT'
+                              ? 'Basculer vers l’Espace Organisme'
+                              : 'Basculer vers l’Espace Étudiant'}
+                          </span>
+                        </button>
+                      )}
                     </div>
                   )}
 

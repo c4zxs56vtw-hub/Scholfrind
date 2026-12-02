@@ -121,14 +121,26 @@ export const PartnerOrganizationRequestPage: React.FC = () => {
     partnerRequests,
     savePartnerOrganizationRequestDraft,
     submitPartnerOrganizationRequest,
+    startNewPartnerOrganizationRequest,
+    verifyCurrentStudentEmail,
     switchAuthorizedWorkspace,
   } = useApp();
   const navigate = useNavigate();
 
+  const myRequests = useMemo(
+    () =>
+      (partnerRequests || []).filter((r) => r.applicantUserId === currentUser.id),
+    [partnerRequests, currentUser.id]
+  );
+
+  const [selectedRequestId, setSelectedRequestId] = useState<string | null>(
+    myRequests[0]?.id || null
+  );
+
   const existingRequest = useMemo(
     () =>
-      (partnerRequests || []).find((r) => r.applicantUserId === currentUser.id),
-    [partnerRequests, currentUser.id]
+      myRequests.find((r) => r.id === selectedRequestId) || myRequests[0],
+    [myRequests, selectedRequestId]
   );
 
   // Mode d'affichage :
@@ -193,9 +205,33 @@ export const PartnerOrganizationRequestPage: React.FC = () => {
   const hasOrganizationPermission = Boolean(
     currentUser.grantedRoles?.includes('ORGANIZATION')
   );
+  const isEmailVerified = currentUser.emailVerified !== false;
   const submissionLocked = isPartnerSubmissionLocked(existingRequest?.status);
 
+  const handleInitNewPartnerRequest = () => {
+    const created = startNewPartnerOrganizationRequest();
+    setSelectedRequestId(created.id);
+    setOfficialName('');
+    setOrganizationType('Fondation');
+    setCountry(currentStudent.residenceCountry || 'Cameroun');
+    setCity(currentStudent.city || 'Yaoundé');
+    setAddress('');
+    setWebsite('');
+    setDescription('');
+    setProfessionalEmail('');
+    setProfessionalPhone('');
+    setRepresentativeName(currentUser.fullName);
+    setRepresentativeRole('');
+    setRequestMotivation('');
+    setLegalRegistrationNumber('');
+    setDocuments([]);
+    setErrorMsg(null);
+    setStep(1);
+    setViewMode('WIZARD');
+  };
+
   const buildPayload = (): Partial<PartnerOrganizationRequest> => ({
+    id: existingRequest?.id,
     officialName,
     organizationType,
     country,
@@ -444,6 +480,79 @@ export const PartnerOrganizationRequestPage: React.FC = () => {
           )}
         </div>
       </div>
+
+      {/* Bannière d'exigence de vérification email (OpenAPI v1.2.0 : x-requires-email-verified: true) */}
+      {!isEmailVerified && (
+        <div
+          role="alert"
+          className="rounded-2xl border border-[#F5D0A9] bg-[#FFF4E5] p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4"
+          data-testid="partner-email-verification-required-banner"
+        >
+          <div className="flex items-start gap-3">
+            <Mail className="h-5 w-5 text-[#B25E12] shrink-0 mt-0.5" />
+            <div className="text-xs text-[#203454]">
+              <p className="font-bold text-sm text-[#B25E12]">
+                Vérification de votre adresse email requise avant la soumission finale
+              </p>
+              <p className="mt-1 text-[#5A6E8C]">
+                Vous pouvez préparer et enregistrer votre demande en brouillon (<code className="font-mono">PUT /students/me/partner-organization-request</code>), mais la soumission officielle (<code className="font-mono">POST /students/me/partner-organization-request/submit</code>) exige que votre adresse email soit vérifiée (<code className="font-mono font-bold">emailVerified: true</code>).
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={verifyCurrentStudentEmail}
+            className="inline-flex items-center gap-1.5 rounded-xl bg-[#B25E12] px-4 py-2.5 text-xs font-bold text-white hover:bg-[#8F4A0E] shrink-0 cursor-pointer"
+            data-testid="verify-email-now-partner-btn"
+          >
+            <CheckCircle2 className="h-4 w-4" />
+            Vérifier mon adresse email maintenant
+          </button>
+        </div>
+      )}
+
+      {/* Sélecteur multi-demandes lorsque l'étudiant a plusieurs dossiers de partenariat */}
+      {myRequests.length > 1 && (
+        <div className="rounded-2xl border border-[#E6ECF5] bg-white p-3.5 flex flex-wrap items-center gap-2">
+          <span className="text-xs font-bold text-[#69768C] mr-1">
+            Mes dossiers de partenariat ({myRequests.length}) :
+          </span>
+          {myRequests.map((req) => (
+            <button
+              key={req.id}
+              type="button"
+              onClick={() => {
+                setSelectedRequestId(req.id);
+                setOfficialName(req.officialName);
+                setOrganizationType(req.organizationType);
+                setCountry(req.country);
+                setCity(req.city);
+                setAddress(req.address);
+                setWebsite(req.website);
+                setDescription(req.description);
+                setProfessionalEmail(req.professionalEmail);
+                setProfessionalPhone(req.professionalPhone);
+                setRepresentativeName(req.representativeName);
+                setRepresentativeRole(req.representativeRole);
+                setRequestMotivation(req.requestMotivation);
+                setLegalRegistrationNumber(req.legalRegistrationNumber);
+                setDocuments(req.documents);
+                setViewMode(req.status === 'DRAFT' ? 'WIZARD' : 'TRACKING');
+              }}
+              className={`inline-flex items-center gap-2 rounded-xl border px-3 py-1.5 text-xs font-bold transition-colors cursor-pointer ${
+                existingRequest?.id === req.id
+                  ? 'border-[#3457D5] bg-[#EBF0FF] text-[#3457D5]'
+                  : 'border-[#E6ECF5] bg-[#F8FAFD] text-[#203454] hover:border-[#3457D5]'
+              }`}
+            >
+              <span>{req.officialName || 'Brouillon sans nom'}</span>
+              <span className="rounded bg-white px-1.5 py-0.5 text-[10px]">
+                {getPartnerRequestStatusLabel(req.status)}
+              </span>
+            </button>
+          ))}
+        </div>
+      )}
 
       {/* Bannière de confirmation après soumission */}
       {submissionSuccessBanner && (
@@ -1462,50 +1571,79 @@ export const PartnerOrganizationRequestPage: React.FC = () => {
               </div>
             )}
 
-            {/* Alerte si demande refusée */}
+            {/* Alerte si demande refusée (avec possibilité de créer une nouvelle demande corrigée) */}
             {existingRequest.status === 'REJECTED' && (
-              <div className="rounded-2xl border border-[#F5C2C2] bg-[#FCE8E8] p-4 sm:p-5 flex items-start gap-3">
-                <XCircle className="h-5 w-5 text-[#9E2A2A] shrink-0 mt-0.5" />
-                <div className="text-xs text-[#9E2A2A]">
-                  <p className="font-bold text-sm">
-                    Motif du refus communiqué par l’administration :
-                  </p>
-                  <p className="mt-1">
-                    {existingRequest.rejectionReason ||
-                      'Les pièces justificatives fournies n’ont pas permis de certifier l’habilitation légale de l’organisme.'}
-                  </p>
+              <div className="rounded-2xl border border-[#F5C2C2] bg-[#FCE8E8] p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                <div className="flex items-start gap-3">
+                  <XCircle className="h-5 w-5 text-[#9E2A2A] shrink-0 mt-0.5" />
+                  <div className="text-xs text-[#9E2A2A]">
+                    <p className="font-bold text-sm">
+                      Motif du refus communiqué par l’administration :
+                    </p>
+                    <p className="mt-1">
+                      {existingRequest.rejectionReason ||
+                        'Les pièces justificatives fournies n’ont pas permis de certifier l’habilitation légale de l’organisme.'}
+                    </p>
+                  </div>
                 </div>
+                <button
+                  type="button"
+                  onClick={handleInitNewPartnerRequest}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-[#9E2A2A] px-4 py-2.5 text-xs font-bold text-white hover:bg-[#7A1F1F] shrink-0 cursor-pointer"
+                  data-testid="new-request-after-rejected-btn"
+                >
+                  <Plus className="h-4 w-4" />
+                  Créer une nouvelle demande corrigée
+                </button>
               </div>
             )}
 
-            {/* Bannière si demande approuvée */}
+            {/* Bannière si demande approuvée (avec bascule d'espace ET possibilité de représenter un autre organisme) */}
             {existingRequest.status === 'APPROVED' && (
               <div className="rounded-2xl border border-[#A7E3C9] bg-[#DDF5EB]/70 p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                 <div className="flex items-start gap-3">
                   <CheckCircle2 className="h-5 w-5 text-[#14533C] shrink-0 mt-0.5" />
                   <div className="text-xs text-[#14533C]">
                     <p className="font-bold text-sm">
-                      Demande approuvée — Espace Organisme Partenaire activé
+                      Demande approuvée — Espace Organisme Partenaire activé (Rôle interne : OWNER)
                     </p>
                     <p className="mt-0.5">
                       Votre compte dispose désormais des permissions{' '}
                       <code className="font-mono font-bold">STUDENT</code> et{' '}
-                      <code className="font-mono font-bold">ORGANIZATION</code>. Vous pouvez basculer entre vos deux espaces à tout moment.
+                      <code className="font-mono font-bold">ORGANIZATION</code> dans{' '}
+                      <code className="font-mono font-bold">grantedRoles</code> ainsi que d’un rattachement actif dans{' '}
+                      <code className="font-mono font-bold">organizationMemberships</code>.
                     </p>
                   </div>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => {
-                    if (switchAuthorizedWorkspace('ORGANIZATION')) {
-                      navigate('/organisme/tableau-de-bord');
-                    }
-                  }}
-                  className="inline-flex items-center gap-2 rounded-xl bg-[#14533C] px-4 py-2.5 text-xs font-bold text-white hover:bg-[#0E3F2D] shrink-0 cursor-pointer"
-                >
-                  <Repeat className="h-4 w-4" />
-                  Ouvrir mon Espace Organisme
-                </button>
+                <div className="flex flex-wrap items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (
+                        switchAuthorizedWorkspace(
+                          'ORGANIZATION',
+                          existingRequest.createdOrganizationId
+                        )
+                      ) {
+                        navigate('/organisme/tableau-de-bord');
+                      }
+                    }}
+                    className="inline-flex items-center gap-2 rounded-xl bg-[#14533C] px-4 py-2.5 text-xs font-bold text-white hover:bg-[#0E3F2D] cursor-pointer"
+                  >
+                    <Repeat className="h-4 w-4" />
+                    Ouvrir mon Espace Organisme
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleInitNewPartnerRequest}
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-[#14533C] bg-white px-3.5 py-2.5 text-xs font-bold text-[#14533C] hover:bg-[#F1FBF6] cursor-pointer"
+                    data-testid="represent-another-org-btn"
+                  >
+                    <Plus className="h-3.5 w-3.5" />
+                    Représenter un autre organisme
+                  </button>
+                </div>
               </div>
             )}
 

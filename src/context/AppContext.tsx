@@ -5,7 +5,9 @@ import {
   ApplicationRecord,
   ApplicationStatus,
   AppNotification,
+  AuditActionType,
   AuditLogEntry,
+  AuditTargetType,
   CommercialSubscription,
   CurationStatus,
   DuplicateCandidate,
@@ -14,9 +16,12 @@ import {
   Invitation,
   OfficialSource,
   OrganizationCampaign,
+  OrganizationMemberRole,
+  OrganizationMembership,
   OrganizationProfile,
   PartnerOrganizationRequest,
   PartnerRequestStatus,
+  PartnerSupportingDocument,
   PlanTierId,
   Scholarship,
   ScholarshipDraft,
@@ -55,9 +60,11 @@ import {
 } from '../api/adapters/openapiAdapters';
 import {
   adaptPartnerUiTypeToOpenApi,
+  canSubmitPartnerOrganizationRequest,
+  deriveLegacyUserAccountFields,
   enforcePublicRegistrationRole,
   getPartnerRequestStatusLabel,
-  isPartnerSubmissionLocked,
+  validateWorkspaceSwitch,
 } from '../features/auth/authAndPartnerLogic';
 
 const STORAGE_KEY = 'scholarfind_demo_state_v1';
@@ -272,7 +279,10 @@ interface AppContextValue extends PersistedState {
     error?: string;
   }>;
   verifyCurrentStudentEmail: () => void;
-  switchAuthorizedWorkspace: (targetRole: 'STUDENT' | 'ORGANIZATION') => boolean;
+  switchAuthorizedWorkspace: (
+    targetRole: 'STUDENT' | 'ORGANIZATION',
+    organizationId?: string
+  ) => boolean;
 
   // Demande de création d'un compte organisme partenaire (Espace Étudiant & Admin)
   partnerRequests: PartnerOrganizationRequest[];
@@ -282,10 +292,22 @@ interface AppContextValue extends PersistedState {
   submitPartnerOrganizationRequest: (
     patch: Partial<PartnerOrganizationRequest>
   ) => { success: boolean; request?: PartnerOrganizationRequest; error?: string };
+  startNewPartnerOrganizationRequest: () => PartnerOrganizationRequest;
   decidePartnerOrganizationRequest: (
     requestId: string,
     newStatus: 'UNDER_REVIEW' | 'MORE_INFO_REQUIRED' | 'APPROVED' | 'REJECTED',
     note: string
+  ) => void;
+  recordAdminDocumentAccess: (
+    requestId: string,
+    doc: PartnerSupportingDocument,
+    mode: 'PREVIEW' | 'DOWNLOAD'
+  ) => void;
+  addOrganizationMemberRole: (
+    orgId: string,
+    userId: string,
+    memberRole: OrganizationMemberRole,
+    roleTitle?: string
   ) => void;
 
   // Inscription conforme OpenAPI 1.1 (profil étudiant autorisé même si parcours académique incomplet)
@@ -404,15 +426,63 @@ const enrichScholarshipsWithPublicationStatus = (scholarships: Scholarship[]): S
     acquisitionChannel: s.acquisitionChannel || 'ADMIN_MANUAL',
   }));
 
-const enrichUsersWithPermissions = (users: UserAccount[]): UserAccount[] =>
-  users.map((u) => ({
-    ...u,
-    grantedRoles: u.grantedRoles && u.grantedRoles.length > 0 ? u.grantedRoles : [u.role],
-    linkedStudentId: u.linkedStudentId || (u.role === 'STUDENT' ? u.linkedEntityId : undefined),
-    linkedOrganizationId:
-      u.linkedOrganizationId || (u.role === 'ORGANIZATION' ? u.linkedEntityId : undefined),
-    emailVerified: u.emailVerified !== undefined ? u.emailVerified : true,
-  }));
+const enrichUsersWithPermissions = (
+  users: UserAccount[],
+  organizations: OrganizationProfile[] = INITIAL_ORGANIZATIONS
+): UserAccount[] =>
+  users.map((u) => {
+    const grantedRoles: UserRole[] =
+      u.grantedRoles && u.grantedRoles.length > 0 ? u.grantedRoles : [u.role];
+    const activeRole: UserRole = u.activeRole || u.role;
+    const studentProfileId =
+      u.studentProfileId !== undefined
+        ? u.studentProfileId
+        : u.linkedStudentId || (u.role === 'STUDENT' ? u.linkedEntityId : null) || null;
+    const fallbackOrgId =
+      u.activeOrganizationId ||
+      u.linkedOrganizationId ||
+      (u.role === 'ORGANIZATION' ? u.linkedEntityId : null) ||
+      null;
+    const defaultMemberships: OrganizationMembership[] =
+      u.organizationMemberships && u.organizationMemberships.length > 0
+        ? u.organizationMemberships
+        : fallbackOrgId
+        ? [
+            {
+              membershipId: `mem-${u.id}-${fallbackOrgId}`,
+              userId: u.id,
+              organizationId: fallbackOrgId,
+              organizationName:
+                organizations.find((o) => o.id === fallbackOrgId)?.officialName ||
+                'Organisme Partenaire',
+              memberRole: 'OWNER',
+              status: 'ACTIVE',
+              roleTitle: 'Représentant principal',
+              isPrimaryRepresentative: true,
+              joinedAt: '2026-09-01T08:00:00Z',
+            },
+          ]
+        : [];
+    const activeOrganizationId =
+      u.activeOrganizationId !== undefined
+        ? u.activeOrganizationId
+        : activeRole === 'ORGANIZATION'
+        ? defaultMemberships[0]?.organizationId || fallbackOrgId
+        : null;
+
+    return deriveLegacyUserAccountFields({
+      ...u,
+      grantedRoles,
+      activeRole,
+      studentProfileId,
+      organizationMemberships: defaultMemberships,
+      activeOrganizationId,
+      linkedStudentId: studentProfileId || undefined,
+      linkedOrganizationId:
+        activeOrganizationId || defaultMemberships[0]?.organizationId || undefined,
+      emailVerified: u.emailVerified !== undefined ? u.emailVerified : true,
+    });
+  });
 
 const getInitialState = (): PersistedState => {
   try {
@@ -522,6 +592,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     () =>
       state.students.find(
         (s) =>
+          s.id === currentUser.studentProfileId ||
           s.id === currentUser.linkedStudentId ||
           s.id === currentUser.linkedEntityId ||
           s.userId === currentUser.id
@@ -533,6 +604,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     () =>
       state.organizations.find(
         (o) =>
+          o.id === currentUser.activeOrganizationId ||
           o.id === currentUser.linkedOrganizationId ||
           o.id === currentUser.linkedEntityId ||
           o.userId === currentUser.id
@@ -542,19 +614,41 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const appendAuditLog = (
     prev: PersistedState,
-    actionType: AuditLogEntry['actionType'],
+    actionType: AuditActionType,
     targetLabel: string,
-    details: string
+    details: string,
+    extra?: {
+      targetType?: AuditTargetType;
+      targetId?: string;
+      previousState?: string | null;
+      newState?: string | null;
+      reason?: string | null;
+      actorRoleOverride?: AuditLogEntry['actorRole'];
+    }
   ): AuditLogEntry[] => {
     const actor = prev.users.find((u) => u.id === prev.currentUserId) || prev.users[0];
     const entry: AuditLogEntry = {
-      id: `aud-${Date.now()}`,
-      timestamp: '2026-11-23 ' + new Date().toTimeString().slice(0, 5),
-      actorName: actor.fullName,
-      actorRole: actor.role,
+      id: `aud-${Date.now()}-${Math.floor(100 + Math.random() * 899)}`,
+      timestamp: '2026-11-24 ' + new Date().toTimeString().slice(0, 5),
+      actorUserId: extra?.actorRoleOverride === 'SYSTEM' ? null : actor.id,
+      actorName:
+        extra?.actorRoleOverride === 'SYSTEM'
+          ? 'Automate Sécurité Spring Boot (SYSTEM)'
+          : actor.fullName,
+      actorRole: extra?.actorRoleOverride || actor.activeRole || actor.role,
+      actorRolesSnapshot:
+        extra?.actorRoleOverride === 'SYSTEM'
+          ? []
+          : actor.grantedRoles || [actor.role],
       actionType,
+      targetType: extra?.targetType || 'SYSTEM',
+      targetId: extra?.targetId || targetLabel,
       targetLabel,
+      previousState: extra?.previousState ?? null,
+      newState: extra?.newState ?? null,
+      reason: extra?.reason ?? null,
       details,
+      correlationId: `corr-${actionType.toLowerCase().slice(0, 8)}-${Date.now().toString().slice(-6)}`,
     };
     return [entry, ...prev.auditLogs];
   };
@@ -744,7 +838,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       email: payload.email.trim(),
       fullName: `${payload.firstName.trim()} ${payload.lastName.trim()}`,
       role: assignedRole,
+      activeRole: assignedRole,
       grantedRoles: [assignedRole],
+      studentProfileId: newStuId,
+      organizationMemberships: [],
+      activeOrganizationId: null,
       active: true,
       createdAt: '2026-11-24',
       lastLoginAt: '2026-11-24',
@@ -769,25 +867,54 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   const verifyCurrentStudentEmail = () => {
-    setState((prev) => ({
-      ...prev,
-      users: prev.users.map((u) =>
+    setState((prev) => {
+      const target = prev.users.find((u) => u.id === prev.currentUserId);
+      const users = prev.users.map((u) =>
         u.id === prev.currentUserId ? { ...u, emailVerified: true } : u
-      ),
-    }));
-    showToast('Adresse email vérifiée avec succès. Bienvenue dans votre espace étudiant.');
+      );
+      const auditLogs = appendAuditLog(
+        prev,
+        'EMAIL_VERIFIED',
+        `Compte ${target?.fullName || prev.currentUserId} (${target?.email || ''})`,
+        'Confirmation de l’adresse email de l’utilisateur et déblocage des soumissions officielles (partenariat, candidatures).',
+        {
+          targetType: 'USER',
+          targetId: prev.currentUserId,
+          previousState: 'EMAIL_UNVERIFIED',
+          newState: 'EMAIL_VERIFIED',
+          reason: 'Vérification du jeton email confirmée.',
+        }
+      );
+      return {
+        ...prev,
+        users,
+        auditLogs,
+      };
+    });
+    showToast('Adresse email vérifiée avec succès. Toutes les fonctionnalités de soumission sont débloquées.');
   };
 
   /**
-   * Basculement entre l'Espace Étudiant et l'Espace Organisme :
-   * Autorisé uniquement lorsque le backend / l'administrateur a accordé les deux permissions
-   * (`grantedRoles` contient 'STUDENT' et 'ORGANIZATION').
+   * Basculement entre l'Espace Étudiant et l'Espace Organisme (POST /auth/workspace/switch - OpenAPI v1.2.0) :
+   * - Vérifie strictement `grantedRoles` et `organizationMemberships` via `validateWorkspaceSwitch`.
+   * - Permet de sélectionner un organisme précis (`organizationId`) si l'utilisateur représente plusieurs organismes.
+   * - N'accorde jamais de nouveaux droits.
    */
-  const switchAuthorizedWorkspace = (targetRole: 'STUDENT' | 'ORGANIZATION'): boolean => {
-    const allowedRoles = currentUser.grantedRoles || [currentUser.role];
-    if (!allowedRoles.includes(targetRole)) {
+  const switchAuthorizedWorkspace = (
+    targetRole: 'STUDENT' | 'ORGANIZATION',
+    organizationId?: string
+  ): boolean => {
+    const validation = validateWorkspaceSwitch({
+      grantedRoles: currentUser.grantedRoles || [currentUser.role],
+      organizationMemberships: currentUser.organizationMemberships || [],
+      targetRole,
+      organizationId,
+    });
+
+    if (!validation.allowed) {
       showToast(
-        'Accès refusé : votre compte ne dispose pas encore des permissions pour cet espace.'
+        validation.reason ||
+          'Accès refusé : votre compte ne dispose pas des permissions requises pour cet espace.'
       );
       return false;
     }
@@ -796,49 +923,101 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       ...prev,
       users: prev.users.map((u) => {
         if (u.id !== prev.currentUserId) return u;
-        const nextLinkedEntityId =
+        const resolvedOrgId =
           targetRole === 'ORGANIZATION'
-            ? u.linkedOrganizationId || u.linkedEntityId
-            : u.linkedStudentId || u.linkedEntityId;
-        return {
+            ? validation.resolvedOrganizationId || u.activeOrganizationId || u.linkedOrganizationId || null
+            : u.activeOrganizationId ?? null;
+        return deriveLegacyUserAccountFields({
           ...u,
-          role: targetRole,
-          linkedEntityId: nextLinkedEntityId,
-        };
+          activeRole: targetRole,
+          activeOrganizationId: resolvedOrgId,
+          linkedOrganizationId: resolvedOrgId || u.linkedOrganizationId,
+        });
       }),
     }));
 
+    const orgLabel = validation.resolvedMembership?.organizationName;
     showToast(
       targetRole === 'ORGANIZATION'
-        ? 'Basculement vers votre Espace Organisme Partenaire effectué.'
+        ? `Espace Organisme actif${orgLabel ? ` : ${orgLabel}` : ''}.`
         : 'Basculement vers votre Espace Étudiant effectué.'
     );
     return true;
   };
 
   /**
+   * Permet d'initialiser un nouveau brouillon de demande partenaire :
+   * - soit après un refus (REJECTED) pour soumettre un dossier corrigé ;
+   * - soit après une approbation (APPROVED) lorsque l'utilisateur souhaite représenter un AUTRE organisme.
+   */
+  const startNewPartnerOrganizationRequest: AppContextValue['startNewPartnerOrganizationRequest'] = () => {
+    const nowIso = '2026-11-24T10:00:00Z';
+    const newDraft: PartnerOrganizationRequest = {
+      id: `preq-${Date.now()}`,
+      applicantUserId: currentUser.id,
+      applicantStudentId: currentStudent.id,
+      applicantFullName: currentUser.fullName,
+      applicantEmail: currentUser.email,
+      status: 'DRAFT',
+      officialName: '',
+      organizationType: 'Fondation',
+      country: 'Cameroun',
+      city: '',
+      address: '',
+      website: '',
+      description: '',
+      professionalEmail: '',
+      professionalPhone: '',
+      representativeName: currentUser.fullName,
+      representativeRole: '',
+      requestMotivation: '',
+      legalRegistrationNumber: '',
+      documents: [],
+      createdAt: nowIso,
+      updatedAt: nowIso,
+      decisionHistory: [],
+    };
+
+    setState((prev) => ({
+      ...prev,
+      partnerRequests: [newDraft, ...(prev.partnerRequests || [])],
+    }));
+
+    showToast('Nouveau brouillon de demande partenaire initialisé.');
+    return newDraft;
+  };
+
+  /**
    * Enregistrement en brouillon d'une demande de création de compte organisme partenaire
+   * (PUT /students/me/partner-organization-request - SavePartnerOrganizationDraftRequest).
+   * Autorisé même avant vérification de l'adresse email.
    */
   const savePartnerOrganizationRequestDraft: AppContextValue['savePartnerOrganizationRequestDraft'] = (
     patch
   ) => {
-    const existing = (state.partnerRequests || []).find(
+    const myRequests = (state.partnerRequests || []).filter(
       (r) => r.applicantUserId === currentUser.id
+    );
+    const editableExisting = myRequests.find(
+      (r) =>
+        (patch.id && r.id === patch.id) ||
+        r.status === 'DRAFT' ||
+        r.status === 'MORE_INFO_REQUIRED'
     );
     const nowIso = '2026-11-24T10:00:00Z';
 
-    const draftRequest: PartnerOrganizationRequest = existing
+    const draftRequest: PartnerOrganizationRequest = editableExisting
       ? {
-          ...existing,
+          ...editableExisting,
           ...patch,
           status:
-            existing.status === 'MORE_INFO_REQUIRED'
+            editableExisting.status === 'MORE_INFO_REQUIRED'
               ? 'MORE_INFO_REQUIRED'
               : 'DRAFT',
           updatedAt: nowIso,
         }
       : {
-          id: `preq-${Date.now()}`,
+          id: patch.id || `preq-${Date.now()}`,
           applicantUserId: currentUser.id,
           applicantStudentId: currentStudent.id,
           applicantFullName: currentUser.fullName,
@@ -865,7 +1044,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
     setState((prev) => {
       const others = (prev.partnerRequests || []).filter(
-        (r) => r.applicantUserId !== currentUser.id
+        (r) => r.id !== draftRequest.id
       );
       return {
         ...prev,
@@ -878,19 +1057,48 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   /**
-   * Soumission officielle d'une demande de création de compte organisme partenaire :
-   * - Bloque toute soumission multiple si une demande est déjà en cours ou approuvée.
-   * - N'attribue JAMAIS automatiquement le rôle ORGANIZATION.
+   * Soumission officielle d'une demande de création de compte organisme partenaire
+   * (POST /students/me/partner-organization-request/submit - SubmitPartnerOrganizationRequest) :
+   * - EXIGE `currentUser.emailVerified !== false` (OpenAPI v1.2.0 : x-requires-email-verified: true).
+   * - Bloque les soumissions multiples en doublon pour le même organisme.
+   * - Autorise une nouvelle demande après REJECTED ou pour représenter un AUTRE organisme.
+   * - Enregistre l'événement d'audit `PARTNERSHIP_SUBMITTED`.
    */
   const submitPartnerOrganizationRequest: AppContextValue['submitPartnerOrganizationRequest'] = (
     patch
   ) => {
-    const existing = (state.partnerRequests || []).find(
+    const myRequests = (state.partnerRequests || []).filter(
       (r) => r.applicantUserId === currentUser.id
     );
+    const editableExisting = myRequests.find(
+      (r) =>
+        (patch.id && r.id === patch.id) ||
+        r.status === 'DRAFT' ||
+        r.status === 'MORE_INFO_REQUIRED'
+    );
 
-    if (existing && isPartnerSubmissionLocked(existing.status)) {
-      const msg = `Une demande est déjà au statut « ${getPartnerRequestStatusLabel(existing.status)} ». Les soumissions multiples sont bloquées.`;
+    const targetRegNumber = (
+      patch.legalRegistrationNumber ??
+      editableExisting?.legalRegistrationNumber ??
+      ''
+    ).trim();
+
+    const check = canSubmitPartnerOrganizationRequest({
+      emailVerified: currentUser.emailVerified !== false,
+      existingRequests: myRequests.map((r) => ({
+        id: r.id,
+        status: r.status,
+        legalRegistrationNumber: r.legalRegistrationNumber,
+        organizationName: r.officialName,
+      })),
+      currentRequestId: editableExisting?.id,
+      targetLegalRegistrationNumber: targetRegNumber,
+    });
+
+    if (!check.allowed) {
+      const msg =
+        check.reason ||
+        'Impossible de soumettre la demande de partenariat.';
       showToast(msg);
       return {
         success: false,
@@ -899,57 +1107,69 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
 
     const nowIso = '2026-11-24T10:15:00Z';
-    const prevStatus: PartnerRequestStatus = existing ? existing.status : 'DRAFT';
+    const prevStatus: PartnerRequestStatus = editableExisting
+      ? editableExisting.status
+      : 'DRAFT';
     const merged: PartnerOrganizationRequest = {
-      id: existing?.id || `preq-${Date.now()}`,
+      id: editableExisting?.id || `preq-${Date.now()}`,
       applicantUserId: currentUser.id,
       applicantStudentId: currentStudent.id,
       applicantFullName: currentUser.fullName,
       applicantEmail: currentUser.email,
       status: 'SUBMITTED',
-      officialName: (patch.officialName ?? existing?.officialName ?? '').trim(),
+      officialName: (
+        patch.officialName ??
+        editableExisting?.officialName ??
+        ''
+      ).trim(),
       organizationType:
-        patch.organizationType ?? existing?.organizationType ?? 'Fondation',
-      country: (patch.country ?? existing?.country ?? 'Cameroun').trim(),
-      city: (patch.city ?? existing?.city ?? '').trim(),
-      address: (patch.address ?? existing?.address ?? '').trim(),
-      website: (patch.website ?? existing?.website ?? '').trim(),
-      description: (patch.description ?? existing?.description ?? '').trim(),
+        patch.organizationType ??
+        editableExisting?.organizationType ??
+        'Fondation',
+      country: (
+        patch.country ??
+        editableExisting?.country ??
+        'Cameroun'
+      ).trim(),
+      city: (patch.city ?? editableExisting?.city ?? '').trim(),
+      address: (patch.address ?? editableExisting?.address ?? '').trim(),
+      website: (patch.website ?? editableExisting?.website ?? '').trim(),
+      description: (
+        patch.description ??
+        editableExisting?.description ??
+        ''
+      ).trim(),
       professionalEmail: (
         patch.professionalEmail ??
-        existing?.professionalEmail ??
+        editableExisting?.professionalEmail ??
         ''
       ).trim(),
       professionalPhone: (
         patch.professionalPhone ??
-        existing?.professionalPhone ??
+        editableExisting?.professionalPhone ??
         ''
       ).trim(),
       representativeName: (
         patch.representativeName ??
-        existing?.representativeName ??
+        editableExisting?.representativeName ??
         currentUser.fullName
       ).trim(),
       representativeRole: (
         patch.representativeRole ??
-        existing?.representativeRole ??
+        editableExisting?.representativeRole ??
         ''
       ).trim(),
       requestMotivation: (
         patch.requestMotivation ??
-        existing?.requestMotivation ??
+        editableExisting?.requestMotivation ??
         ''
       ).trim(),
-      legalRegistrationNumber: (
-        patch.legalRegistrationNumber ??
-        existing?.legalRegistrationNumber ??
-        ''
-      ).trim(),
-      documents: patch.documents ?? existing?.documents ?? [],
-      createdAt: existing?.createdAt || nowIso,
+      legalRegistrationNumber: targetRegNumber,
+      documents: patch.documents ?? editableExisting?.documents ?? [],
+      createdAt: editableExisting?.createdAt || nowIso,
       updatedAt: nowIso,
       submittedAt: nowIso,
-      adminFeedbackNote: existing?.adminFeedbackNote,
+      adminFeedbackNote: editableExisting?.adminFeedbackNote,
       decisionHistory: [
         {
           id: `dec-${Date.now()}`,
@@ -963,19 +1183,26 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
               ? 'Transmission des informations et justificatifs complémentaires demandés.'
               : 'Soumission initiale de la demande de création d’un compte organisme partenaire.',
         },
-        ...(existing?.decisionHistory || []),
+        ...(editableExisting?.decisionHistory || []),
       ],
     };
 
     setState((prev) => {
       const others = (prev.partnerRequests || []).filter(
-        (r) => r.applicantUserId !== currentUser.id
+        (r) => r.id !== merged.id
       );
       const auditLogs = appendAuditLog(
         prev,
-        'ORG_VERIFICATION',
+        'PARTNERSHIP_SUBMITTED',
         merged.officialName,
-        `Soumission d’une demande de création de compte organisme partenaire par ${currentUser.fullName} (Statut : SUBMITTED — en attente de validation administrative).`
+        `Soumission officielle d’une demande de partenariat par ${currentUser.fullName} (N° légal : ${merged.legalRegistrationNumber}, ${merged.documents.length} pièce(s) jointe(s)).`,
+        {
+          targetType: 'PARTNERSHIP_REQUEST',
+          targetId: merged.id,
+          previousState: prevStatus,
+          newState: 'SUBMITTED',
+          reason: merged.requestMotivation || 'Soumission initiale.',
+        }
       );
       return {
         ...prev,
@@ -985,7 +1212,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     });
 
     showToast(
-      'Demande soumise avec succès. Elle sera examinée par un administrateur SCHOLARFIND.'
+      'Demande soumise avec succès (PARTNERSHIP_SUBMITTED). Elle sera examinée par un administrateur SCHOLARFIND.'
     );
     return {
       success: true,
@@ -995,11 +1222,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   /**
    * Décision administrative sur une demande d'organisme partenaire :
-   * - UNDER_REVIEW : prise en charge du dossier.
-   * - MORE_INFO_REQUIRED : demande de pièces ou précisions complémentaires.
-   * - APPROVED : création/activation du profil organisme vérifié et octroi de la permission
-   *   `ORGANIZATION` en complément de `STUDENT` (`grantedRoles: ['STUDENT', 'ORGANIZATION']`).
-   * - REJECTED : refus motivé avec justification obligatoire.
+   * - UNDER_REVIEW -> audit `PARTNERSHIP_REVIEW_STARTED`
+   * - MORE_INFO_REQUIRED -> audit `PARTNERSHIP_MORE_INFO_REQUESTED`
+   * - APPROVED -> création de l'organisme vérifié, création d'un `OrganizationMembership` (`memberRole: 'OWNER'`, `status: 'ACTIVE'`),
+   *   ajout de `'ORGANIZATION'` dans `grantedRoles` tout en conservant `'STUDENT'`, et audits `PARTNERSHIP_APPROVED` + `ORG_MEMBERSHIP_CHANGED` + `USER_ROLE_CHANGED`
+   * - REJECTED -> audit `PARTNERSHIP_REJECTED`
    */
   const decidePartnerOrganizationRequest: AppContextValue['decidePartnerOrganizationRequest'] = (
     requestId,
@@ -1026,6 +1253,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       let createdOrgId = target.createdOrganizationId;
       let organizations = prev.organizations;
       let users = prev.users;
+      let auditLogs = prev.auditLogs;
 
       if (newStatus === 'APPROVED') {
         createdOrgId = target.createdOrganizationId || `org-partner-${Date.now()}`;
@@ -1053,7 +1281,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
               id: `eval-${Date.now()}`,
               name: target.representativeName,
               email: target.professionalEmail,
-              roleTitle: target.representativeRole || 'Représentant habilité',
+              roleTitle: target.representativeRole || 'Représentant habilité (OWNER)',
               permissionLevel: 'DECISION_FINALE',
               active: true,
             },
@@ -1075,21 +1303,101 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           );
         }
 
-        // Octroi de la permission ORGANIZATION au compte utilisateur demandeur tout en conservant STUDENT
+        const newMembershipId = `mem-${target.applicantUserId}-${createdOrgId}`;
+
+        // Octroi de la permission ORGANIZATION + création de OrganizationMembership (OWNER) tout en conservant STUDENT
         users = prev.users.map((u) => {
           if (u.id !== target.applicantUserId) return u;
           const existingRoles = u.grantedRoles || [u.role];
           const updatedRoles: UserRole[] = Array.from(
             new Set([...existingRoles, 'STUDENT', 'ORGANIZATION'])
           );
-          return {
+          const existingMemberships = u.organizationMemberships || [];
+          const hasMembership = existingMemberships.some(
+            (m) => m.organizationId === createdOrgId
+          );
+          const newMembership: OrganizationMembership = {
+            membershipId: newMembershipId,
+            userId: u.id,
+            organizationId: createdOrgId!,
+            organizationName: target.officialName,
+            memberRole: 'OWNER',
+            status: 'ACTIVE',
+            roleTitle: target.representativeRole || 'Représentant principal',
+            isPrimaryRepresentative: true,
+            joinedAt: '2026-11-24T11:00:00Z',
+          };
+          const updatedMemberships = hasMembership
+            ? existingMemberships.map((m) =>
+                m.organizationId === createdOrgId
+                  ? { ...m, status: 'ACTIVE' as const, memberRole: 'OWNER' as const }
+                  : m
+              )
+            : [...existingMemberships, newMembership];
+
+          return deriveLegacyUserAccountFields({
             ...u,
             grantedRoles: updatedRoles,
+            studentProfileId: u.studentProfileId || u.linkedStudentId || target.applicantStudentId,
+            organizationMemberships: updatedMemberships,
+            activeOrganizationId: u.activeOrganizationId || createdOrgId!,
             linkedStudentId: u.linkedStudentId || target.applicantStudentId,
             linkedOrganizationId: createdOrgId,
-          };
+          });
         });
+
+        auditLogs = appendAuditLog(
+          { ...prev, auditLogs },
+          'ORG_MEMBERSHIP_CHANGED',
+          `${target.applicantFullName} -> ${target.officialName} (OWNER)`,
+          `Création de l’appartenance OrganizationMembership (rôle interne : OWNER, statut : ACTIVE) pour l’organisme ${createdOrgId}.`,
+          {
+            targetType: 'ORGANIZATION_MEMBERSHIP',
+            targetId: newMembershipId,
+            previousState: 'NONE',
+            newState: 'ACTIVE:OWNER',
+            reason: cleanNote,
+          }
+        );
+
+        auditLogs = appendAuditLog(
+          { ...prev, auditLogs },
+          'USER_ROLE_CHANGED',
+          `Compte ${target.applicantFullName} (${target.applicantEmail})`,
+          `Attribution du rôle plateforme ORGANIZATION dans grantedRoles ([STUDENT, ORGANIZATION]). Le rôle STUDENT est conservé.`,
+          {
+            targetType: 'USER',
+            targetId: target.applicantUserId,
+            previousState: '[STUDENT]',
+            newState: '[STUDENT, ORGANIZATION]',
+            reason: `Approbation de la demande partenaire ${target.id}.`,
+          }
+        );
       }
+
+      const auditActionMap: Record<
+        'UNDER_REVIEW' | 'MORE_INFO_REQUIRED' | 'APPROVED' | 'REJECTED',
+        AuditActionType
+      > = {
+        UNDER_REVIEW: 'PARTNERSHIP_REVIEW_STARTED',
+        MORE_INFO_REQUIRED: 'PARTNERSHIP_MORE_INFO_REQUESTED',
+        APPROVED: 'PARTNERSHIP_APPROVED',
+        REJECTED: 'PARTNERSHIP_REJECTED',
+      };
+
+      auditLogs = appendAuditLog(
+        { ...prev, auditLogs },
+        auditActionMap[newStatus],
+        `Demande partenaire : ${target.officialName}`,
+        `Transition de statut ${target.status} -> ${newStatus} (${getPartnerRequestStatusLabel(newStatus)}). Motif : ${cleanNote}`,
+        {
+          targetType: 'PARTNERSHIP_REQUEST',
+          targetId: target.id,
+          previousState: target.status,
+          newState: newStatus,
+          reason: cleanNote,
+        }
+      );
 
       const partnerRequests = (prev.partnerRequests || []).map((r) =>
         r.id === requestId
@@ -1125,13 +1433,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         linkTo: '/etudiant/devenir-partenaire',
       };
 
-      const auditLogs = appendAuditLog(
-        prev,
-        'ORG_VERIFICATION',
-        `Demande partenaire : ${target.officialName}`,
-        `Statut modifié vers ${newStatus} (${getPartnerRequestStatusLabel(newStatus)}). Motif : ${cleanNote}`
-      );
-
       return {
         ...prev,
         partnerRequests,
@@ -1145,6 +1446,116 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     showToast(
       `Décision enregistrée : ${getPartnerRequestStatusLabel(newStatus)}.`
     );
+  };
+
+  /**
+   * Traçabilité obligatoire des accès aux pièces justificatives confidentielles
+   * (GET /partner-organization-requests/{requestId}/documents/{documentId}[/content]) :
+   * Chaque consultation de métadonnées/aperçu ou téléchargement par un administrateur
+   * génère une entrée d'audit `PARTNERSHIP_DOCUMENT_ACCESSED`.
+   */
+  const recordAdminDocumentAccess: AppContextValue['recordAdminDocumentAccess'] = (
+    requestId,
+    doc,
+    mode
+  ) => {
+    setState((prev) => {
+      const req = (prev.partnerRequests || []).find((r) => r.id === requestId);
+      const auditLogs = appendAuditLog(
+        prev,
+        'PARTNERSHIP_DOCUMENT_ACCESSED',
+        `${doc.fileName} (${req?.officialName || requestId})`,
+        mode === 'DOWNLOAD'
+          ? `Téléchargement sécurisé du document justificatif confidentiel (${doc.category}) via /partner-organization-requests/${requestId}/documents/${doc.id}/content.`
+          : `Consultation sécurisée de la pièce justificative confidentielle (${doc.category}) via /partner-organization-requests/${requestId}/documents/${doc.id}.`,
+        {
+          targetType: 'PARTNERSHIP_DOCUMENT',
+          targetId: doc.id,
+          previousState: null,
+          newState: mode === 'DOWNLOAD' ? 'ACCESSED_DOWNLOAD' : 'ACCESSED_PREVIEW',
+          reason: `Instruction administrative de la demande ${requestId}.`,
+        }
+      );
+      return {
+        ...prev,
+        auditLogs,
+      };
+    });
+  };
+
+  /**
+   * Ajout ou mise à jour d'un représentant dans `OrganizationMembership` (OWNER, ORG_ADMIN, MANAGER, EVALUATOR)
+   * avec traçabilité `ORG_MEMBERSHIP_CHANGED`.
+   */
+  const addOrganizationMemberRole: AppContextValue['addOrganizationMemberRole'] = (
+    orgId,
+    userId,
+    memberRole,
+    roleTitle
+  ) => {
+    setState((prev) => {
+      const org = prev.organizations.find((o) => o.id === orgId);
+      const targetUser = prev.users.find((u) => u.id === userId);
+      if (!org || !targetUser) return prev;
+
+      const membershipId = `mem-${userId}-${orgId}`;
+      const users = prev.users.map((u) => {
+        if (u.id !== userId) return u;
+        const existingRoles = u.grantedRoles || [u.role];
+        const grantedRoles: UserRole[] = Array.from(
+          new Set([...existingRoles, 'ORGANIZATION'])
+        );
+        const existingMemberships = u.organizationMemberships || [];
+        const newMembership: OrganizationMembership = {
+          membershipId,
+          userId: u.id,
+          organizationId: org.id,
+          organizationName: org.officialName,
+          memberRole,
+          status: 'ACTIVE',
+          roleTitle: roleTitle || `Représentant (${memberRole})`,
+          isPrimaryRepresentative: memberRole === 'OWNER',
+          joinedAt: '2026-11-24T12:00:00Z',
+        };
+        const updatedMemberships = existingMemberships.some(
+          (m) => m.organizationId === org.id
+        )
+          ? existingMemberships.map((m) =>
+              m.organizationId === org.id
+                ? { ...m, memberRole, roleTitle: newMembership.roleTitle, status: 'ACTIVE' as const }
+                : m
+            )
+          : [...existingMemberships, newMembership];
+
+        return deriveLegacyUserAccountFields({
+          ...u,
+          grantedRoles,
+          organizationMemberships: updatedMemberships,
+          activeOrganizationId: u.activeOrganizationId || org.id,
+        });
+      });
+
+      const auditLogs = appendAuditLog(
+        prev,
+        'ORG_MEMBERSHIP_CHANGED',
+        `${targetUser.fullName} -> ${org.officialName} (${memberRole})`,
+        `Rattachement ou mise à jour du rôle interne OrganizationMembership (${memberRole}) pour ${targetUser.email}.`,
+        {
+          targetType: 'ORGANIZATION_MEMBERSHIP',
+          targetId: membershipId,
+          previousState: 'NONE',
+          newState: `ACTIVE:${memberRole}`,
+          reason: `Gestion des représentants de l'organisme ${org.officialName}.`,
+        }
+      );
+
+      return {
+        ...prev,
+        users,
+        auditLogs,
+      };
+    });
+    showToast(`Rattachement OrganizationMembership (${memberRole}) enregistré.`);
   };
 
   /**
@@ -1932,11 +2343,41 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   const changeUserRole = (userId: string, newRole: UserRole) => {
-    setState((prev) => ({
-      ...prev,
-      users: prev.users.map((u) => (u.id === userId ? { ...u, role: newRole } : u)),
-    }));
-    showToast(`Rôle utilisateur modifié vers ${newRole}.`);
+    setState((prev) => {
+      const target = prev.users.find((u) => u.id === userId);
+      const prevRoles = target?.grantedRoles || (target ? [target.role] : []);
+      const users = prev.users.map((u) => {
+        if (u.id !== userId) return u;
+        const nextGranted: UserRole[] = Array.from(
+          new Set([...(u.grantedRoles || [u.role]), newRole])
+        );
+        return deriveLegacyUserAccountFields({
+          ...u,
+          role: newRole,
+          activeRole: newRole,
+          grantedRoles: nextGranted,
+        });
+      });
+      const auditLogs = appendAuditLog(
+        prev,
+        'USER_ROLE_CHANGED',
+        `Compte ${target?.fullName || userId}`,
+        `Modification administrative des rôles attribués : [${prevRoles.join(', ')}] -> ajout/activation de ${newRole}.`,
+        {
+          targetType: 'USER',
+          targetId: userId,
+          previousState: `[${prevRoles.join(', ')}]`,
+          newState: newRole,
+          reason: 'Modification administrative du rôle.',
+        }
+      );
+      return {
+        ...prev,
+        users,
+        auditLogs,
+      };
+    });
+    showToast(`Rôle utilisateur modifié vers ${newRole} (USER_ROLE_CHANGED).`);
   };
 
   const verifyOrganizationAccount = (
@@ -2215,7 +2656,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         partnerRequests: state.partnerRequests || [],
         savePartnerOrganizationRequestDraft,
         submitPartnerOrganizationRequest,
+        startNewPartnerOrganizationRequest,
         decidePartnerOrganizationRequest,
+        recordAdminDocumentAccess,
+        addOrganizationMemberRole,
         registerStudentAccount,
         updateStudentProfile,
         addStudentAcademicRecord,

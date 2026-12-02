@@ -351,28 +351,98 @@ export interface AppNotification {
   linkTo: string;
 }
 
+export type OrganizationMemberRole = 'OWNER' | 'ORG_ADMIN' | 'MANAGER' | 'EVALUATOR';
+
+export type OrganizationMembershipStatus = 'ACTIVE' | 'INVITED' | 'SUSPENDED' | 'REVOKED';
+
+export interface OrganizationMembership {
+  id?: string;
+  membershipId?: string;
+  userId?: string;
+  userFullName?: string;
+  userEmail?: string;
+  organizationId: string;
+  organizationName: string;
+  memberRole: OrganizationMemberRole;
+  roleTitle?: string;
+  isPrimaryRepresentative?: boolean;
+  status: OrganizationMembershipStatus;
+  joinedAt: string;
+  grantedByUserId?: string;
+}
+
 export interface UserAccount {
   id: string;
   email: string;
   fullName: string;
-  role: UserRole;
+  /** Source de vérité unique des rôles globaux attribués par le backend */
+  grantedRoles?: UserRole[];
+  /** Espace de travail actuellement actif dans la session */
+  activeRole?: UserRole;
+  /** Profil étudiant associé */
+  studentProfileId?: string | null;
+  /** Appartenances aux organismes partenaires avec rôle interne (OWNER, ORG_ADMIN, MANAGER, EVALUATOR) */
+  organizationMemberships?: OrganizationMembership[];
+  /** Organisme actuellement sélectionné */
+  activeOrganizationId?: string | null;
   active: boolean;
+  emailVerified?: boolean;
   createdAt: string;
   lastLoginAt: string;
-  linkedEntityId: string; // studentProfile.id ou organizationProfile.id
-  grantedRoles?: UserRole[]; // Permissions retournées par le backend (ex: ['STUDENT', 'ORGANIZATION'] après approbation)
+  /** @deprecated Dérivé de activeRole pour compatibilité existante */
+  role: UserRole;
+  /** @deprecated Dérivé de activeOrganizationId ou studentProfileId pour compatibilité existante */
+  linkedEntityId: string;
+  /** @deprecated Utiliser studentProfileId */
   linkedStudentId?: string;
+  /** @deprecated Utiliser activeOrganizationId & organizationMemberships */
   linkedOrganizationId?: string;
-  emailVerified?: boolean;
 }
+
+export type AuditActorRole = 'STUDENT' | 'ORGANIZATION' | 'CURATOR' | 'ADMIN' | 'SYSTEM';
+
+export type AuditActionType =
+  | 'CURATION_DECISION'
+  | 'ORG_VERIFICATION'
+  | 'PRIVACY_CONSENT'
+  | 'CAMPAIGN_PUBLISHED'
+  | 'AWARD_DECISION'
+  | 'ACCOUNT_STATUS'
+  | 'EMAIL_VERIFIED'
+  | 'PARTNERSHIP_SUBMITTED'
+  | 'PARTNERSHIP_REVIEW_STARTED'
+  | 'PARTNERSHIP_MORE_INFO_REQUESTED'
+  | 'PARTNERSHIP_APPROVED'
+  | 'PARTNERSHIP_REJECTED'
+  | 'PARTNERSHIP_DOCUMENT_ACCESSED'
+  | 'USER_ROLE_CHANGED'
+  | 'ORG_MEMBERSHIP_CHANGED';
+
+export type AuditTargetType =
+  | 'USER'
+  | 'ORGANIZATION'
+  | 'ORGANIZATION_MEMBERSHIP'
+  | 'PARTNERSHIP_REQUEST'
+  | 'PARTNERSHIP_DOCUMENT'
+  | 'SCHOLARSHIP'
+  | 'APPLICATION'
+  | 'SYSTEM';
 
 export interface AuditLogEntry {
   id: string;
   timestamp: string;
+  actorUserId?: string | null;
   actorName: string;
-  actorRole: UserRole;
-  actionType: 'PRIVACY_CONSENT' | 'CURATION_DECISION' | 'ORG_VERIFICATION' | 'CAMPAIGN_PUBLISHED' | 'AWARD_DECISION' | 'ACCOUNT_STATUS';
+  actorRole: AuditActorRole;
+  actorRolesSnapshot?: AuditActorRole[];
+  actionType: AuditActionType;
+  targetType?: AuditTargetType;
+  targetId?: string;
   targetLabel: string;
+  previousState?: string | null;
+  newState?: string | null;
+  reason?: string | null;
+  correlationId?: string;
   details: string;
 }
 
@@ -575,7 +645,14 @@ export interface PartnerOrganizationRequest {
 
   // Étape 3 — Justificatifs
   legalRegistrationNumber: string;
+  taxIdentificationNumber?: string;
   documents: PartnerSupportingDocument[];
+
+  // Étape 4 / Gouvernance multi-organismes
+  targetExistingOrganizationId?: string;
+  requestedMemberRole?: OrganizationMemberRole;
+  createdMembershipId?: string;
+  certifiedAccurate?: boolean;
 
   // Suivi & Décisions administratives
   createdAt: string;
