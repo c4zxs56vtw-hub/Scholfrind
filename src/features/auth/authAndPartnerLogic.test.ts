@@ -174,7 +174,7 @@ test('6. validateWorkspaceSwitch and deriveLegacyUserAccountFields enforce grant
 
   // Derived legacy fields match active workspace
   const asOrg = deriveLegacyUserAccountFields({
-    activeRole: 'ORGANIZATION',
+    activeWorkspace: 'ORGANIZATION',
     studentProfileId: 'stu-1',
     activeOrganizationId: 'org-2',
   });
@@ -182,7 +182,7 @@ test('6. validateWorkspaceSwitch and deriveLegacyUserAccountFields enforce grant
   assert.equal(asOrg.linkedEntityId, 'org-2');
 
   const asStudent = deriveLegacyUserAccountFields({
-    activeRole: 'STUDENT',
+    activeWorkspace: 'STUDENT',
     studentProfileId: 'stu-1',
     activeOrganizationId: 'org-2',
   });

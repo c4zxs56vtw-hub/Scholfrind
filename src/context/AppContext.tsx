@@ -270,8 +270,10 @@ interface AppContextValue extends PersistedState {
     lastName: string;
     email: string;
     password: string;
-    acceptedTerms: boolean;
-    acceptedPrivacy: boolean;
+    termsAccepted: boolean;
+    privacyNoticeAcknowledged: boolean;
+    nationality?: string;
+    residenceCountry?: string;
   }) => Promise<{
     success: boolean;
     user?: UserAccount;
@@ -280,7 +282,7 @@ interface AppContextValue extends PersistedState {
   }>;
   verifyCurrentStudentEmail: () => void;
   switchAuthorizedWorkspace: (
-    targetRole: 'STUDENT' | 'ORGANIZATION',
+    targetRole: UserRole,
     organizationId?: string
   ) => boolean;
 
@@ -310,18 +312,7 @@ interface AppContextValue extends PersistedState {
     roleTitle?: string
   ) => void;
 
-  // Inscription conforme OpenAPI 1.1 (profil étudiant autorisé même si parcours académique incomplet)
-  registerStudentAccount: (payload: {
-    firstName: string;
-    lastName: string;
-    email: string;
-    nationality: string;
-    residenceCountry: string;
-    highestDiplomaObtained?: AcademicLevel | '';
-    currentStudyLevel?: AcademicLevel | '';
-    targetStudyLevel?: AcademicLevel | '';
-    studyDomain?: StudyDomain | '';
-  }) => void;
+  // Inscription conforme OpenAPI 1.2 (profil étudiant autorisé même si parcours académique incomplet)
 
   // Services Étudiant
   updateStudentProfile: (studentId: string, patch: Partial<StudentProfile>) => void;
@@ -427,13 +418,17 @@ const enrichScholarshipsWithPublicationStatus = (scholarships: Scholarship[]): S
   }));
 
 const enrichUsersWithPermissions = (
-  users: UserAccount[],
+  users: (UserAccount & { activeRole?: UserRole })[],
   organizations: OrganizationProfile[] = INITIAL_ORGANIZATIONS
 ): UserAccount[] =>
   users.map((u) => {
     const grantedRoles: UserRole[] =
       u.grantedRoles && u.grantedRoles.length > 0 ? u.grantedRoles : [u.role];
-    const activeRole: UserRole = u.activeRole || u.role;
+    const availableWorkspaces: UserRole[] =
+      u.availableWorkspaces && u.availableWorkspaces.length > 0
+        ? u.availableWorkspaces
+        : grantedRoles;
+    const activeWorkspace: UserRole = u.activeWorkspace || u.activeRole || u.role;
     const studentProfileId =
       u.studentProfileId !== undefined
         ? u.studentProfileId
@@ -466,21 +461,33 @@ const enrichUsersWithPermissions = (
     const activeOrganizationId =
       u.activeOrganizationId !== undefined
         ? u.activeOrganizationId
-        : activeRole === 'ORGANIZATION'
+        : activeWorkspace === 'ORGANIZATION'
         ? defaultMemberships[0]?.organizationId || fallbackOrgId
         : null;
 
+    const emailVerified = u.emailVerified !== undefined ? u.emailVerified : true;
+    const emailVerifiedAt =
+      u.emailVerifiedAt !== undefined
+        ? u.emailVerifiedAt
+        : emailVerified
+        ? u.createdAt
+        : null;
+
+    const { activeRole: _legacyActiveRole, ...restUser } = u;
+
     return deriveLegacyUserAccountFields({
-      ...u,
+      ...restUser,
       grantedRoles,
-      activeRole,
+      availableWorkspaces,
+      activeWorkspace,
       studentProfileId,
       organizationMemberships: defaultMemberships,
       activeOrganizationId,
       linkedStudentId: studentProfileId || undefined,
       linkedOrganizationId:
         activeOrganizationId || defaultMemberships[0]?.organizationId || undefined,
-      emailVerified: u.emailVerified !== undefined ? u.emailVerified : true,
+      emailVerified,
+      emailVerifiedAt,
     });
   });
 
@@ -635,7 +642,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         extra?.actorRoleOverride === 'SYSTEM'
           ? 'Automate Sécurité Spring Boot (SYSTEM)'
           : actor.fullName,
-      actorRole: extra?.actorRoleOverride || actor.activeRole || actor.role,
+      actorRole: extra?.actorRoleOverride || actor.activeWorkspace || actor.role,
       actorRolesSnapshot:
         extra?.actorRoleOverride === 'SYSTEM'
           ? []
@@ -737,14 +744,21 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       };
     }
 
-    const updatedUser: UserAccount = {
+    const updatedUser: UserAccount = deriveLegacyUserAccountFields({
       ...matchedUser,
-      lastLoginAt: '2026-11-24',
+      lastLoginAt: new Date().toISOString(),
       grantedRoles:
         matchedUser.grantedRoles && matchedUser.grantedRoles.length > 0
           ? matchedUser.grantedRoles
           : [matchedUser.role],
-    };
+      availableWorkspaces:
+        matchedUser.availableWorkspaces && matchedUser.availableWorkspaces.length > 0
+          ? matchedUser.availableWorkspaces
+          : matchedUser.grantedRoles && matchedUser.grantedRoles.length > 0
+          ? matchedUser.grantedRoles
+          : [matchedUser.role],
+      activeWorkspace: matchedUser.activeWorkspace || matchedUser.role,
+    });
 
     setState((prev) => ({
       ...prev,
@@ -761,9 +775,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   /**
-   * Inscription publique unique (POST /auth/register/student) :
+   * Inscription publique unique (POST /auth/register/student - OpenAPI v1.2.0) :
    * - Attribue TOUJOURS le rôle STUDENT (via enforcePublicRegistrationRole()).
-   * - Ne permet jamais l'inscription publique directe en ORGANIZATION, CURATOR ou ADMIN.
+   * - Exige termsAccepted=true et privacyNoticeAcknowledged=true.
+   * - N'injecte jamais de pays, langues ou données académiques fictifs lorsque non renseignés.
    */
   const registerPublicStudentAccount: AppContextValue['registerPublicStudentAccount'] = async (
     payload
@@ -777,12 +792,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       };
     }
 
-    if (!payload.acceptedTerms || !payload.acceptedPrivacy) {
+    if (payload.termsAccepted !== true || payload.privacyNoticeAcknowledged !== true) {
       return {
         success: false,
         requiresEmailVerification: false,
         error:
-          'Vous devez accepter les conditions d’utilisation et la politique de confidentialité.',
+          'Vous devez accepter les conditions d’utilisation et reconnaître la notice de confidentialité.',
       };
     }
 
@@ -799,6 +814,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
 
     const assignedRole = enforcePublicRegistrationRole(); // Toujours 'STUDENT'
+    const nowIso = new Date().toISOString();
     const newStuId = `stu-${Date.now()}`;
     const newUserId = `usr-stu-${Date.now()}`;
 
@@ -809,8 +825,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       lastName: payload.lastName.trim(),
       email: payload.email.trim(),
       isMinor: false,
-      nationality: 'Cameroun',
-      residenceCountry: 'Cameroun',
+      nationality: payload.nationality?.trim() || '',
+      residenceCountry: payload.residenceCountry?.trim() || '',
       city: '',
       highestDiplomaObtained: '',
       highestDiplomaName: '',
@@ -818,17 +834,17 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       targetStudyLevel: '',
       studyDomain: '',
       currentInstitution: '',
-      academicYear: '2026-2027',
+      academicYear: '',
       averageGrade: null,
       gradingScale: 'SUR_20',
       normalizedGradeOut20: null,
-      languages: [{ language: 'Français', level: 'C1' }],
+      languages: [],
       preferredDestinationCountries: [],
       preferredFundingTypes: [],
       institutionalVisibilityEnabled: false,
       allowAcademicScoreSharing: false,
       savedScholarshipIds: [],
-      updatedAt: '2026-11-24',
+      updatedAt: nowIso.slice(0, 10),
       academicRecords: [],
     };
     newStudent.profileCompletion = computeStudentProfileCompletion(newStudent);
@@ -838,17 +854,19 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       email: payload.email.trim(),
       fullName: `${payload.firstName.trim()} ${payload.lastName.trim()}`,
       role: assignedRole,
-      activeRole: assignedRole,
+      activeWorkspace: assignedRole,
       grantedRoles: [assignedRole],
+      availableWorkspaces: [assignedRole],
       studentProfileId: newStuId,
       organizationMemberships: [],
       activeOrganizationId: null,
       active: true,
-      createdAt: '2026-11-24',
-      lastLoginAt: '2026-11-24',
+      createdAt: nowIso,
+      lastLoginAt: nowIso,
       linkedEntityId: newStuId,
       linkedStudentId: newStuId,
       emailVerified: false,
+      emailVerifiedAt: null,
     };
 
     setState((prev) => ({
@@ -867,10 +885,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   const verifyCurrentStudentEmail = () => {
+    const verifiedAt = new Date().toISOString();
     setState((prev) => {
       const target = prev.users.find((u) => u.id === prev.currentUserId);
       const users = prev.users.map((u) =>
-        u.id === prev.currentUserId ? { ...u, emailVerified: true } : u
+        u.id === prev.currentUserId
+          ? { ...u, emailVerified: true, emailVerifiedAt: verifiedAt }
+          : u
       );
       const auditLogs = appendAuditLog(
         prev,
@@ -895,20 +916,21 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   /**
-   * Basculement entre l'Espace Étudiant et l'Espace Organisme (POST /auth/workspace/switch - OpenAPI v1.2.0) :
-   * - Vérifie strictement `grantedRoles` et `organizationMemberships` via `validateWorkspaceSwitch`.
+   * Basculement d'espace de travail (POST /auth/workspace/switch - OpenAPI v1.2.0) :
+   * - Vérifie strictement `grantedRoles`, `availableWorkspaces` et `organizationMemberships` via `validateWorkspaceSwitch`.
    * - Permet de sélectionner un organisme précis (`organizationId`) si l'utilisateur représente plusieurs organismes.
    * - N'accorde jamais de nouveaux droits.
    */
   const switchAuthorizedWorkspace = (
-    targetRole: 'STUDENT' | 'ORGANIZATION',
+    targetRole: UserRole,
     organizationId?: string
   ): boolean => {
     const validation = validateWorkspaceSwitch({
       grantedRoles: currentUser.grantedRoles || [currentUser.role],
+      availableWorkspaces: currentUser.availableWorkspaces,
       organizationMemberships: currentUser.organizationMemberships || [],
       targetRole,
-      organizationId,
+      organizationId: targetRole === 'ORGANIZATION' ? organizationId : null,
     });
 
     if (!validation.allowed) {
@@ -926,10 +948,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         const resolvedOrgId =
           targetRole === 'ORGANIZATION'
             ? validation.resolvedOrganizationId || u.activeOrganizationId || u.linkedOrganizationId || null
-            : u.activeOrganizationId ?? null;
+            : null;
         return deriveLegacyUserAccountFields({
           ...u,
-          activeRole: targetRole,
+          activeWorkspace: targetRole,
           activeOrganizationId: resolvedOrgId,
           linkedOrganizationId: resolvedOrgId || u.linkedOrganizationId,
         });
@@ -940,7 +962,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     showToast(
       targetRole === 'ORGANIZATION'
         ? `Espace Organisme actif${orgLabel ? ` : ${orgLabel}` : ''}.`
-        : 'Basculement vers votre Espace Étudiant effectué.'
+        : `Basculement vers l’espace ${targetRole} effectué.`
     );
     return true;
   };
@@ -989,7 +1011,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   /**
    * Enregistrement en brouillon d'une demande de création de compte organisme partenaire
-   * (PUT /students/me/partner-organization-request - SavePartnerOrganizationDraftRequest).
+   * (POST /partnership-requests & PUT /partnership-requests/me/{requestId} — OpenAPI v1.2.0).
    * Autorisé même avant vérification de l'adresse email.
    */
   const savePartnerOrganizationRequestDraft: AppContextValue['savePartnerOrganizationRequestDraft'] = (
@@ -1058,8 +1080,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   /**
    * Soumission officielle d'une demande de création de compte organisme partenaire
-   * (POST /students/me/partner-organization-request/submit - SubmitPartnerOrganizationRequest) :
-   * - EXIGE `currentUser.emailVerified !== false` (OpenAPI v1.2.0 : x-requires-email-verified: true).
+   * (POST /partnership-requests/me/{requestId}/submit — OpenAPI v1.2.0) :
+   * - EXIGE `currentUser.emailVerified === true` (403 sinon côté backend).
    * - Bloque les soumissions multiples en doublon pour le même organisme.
    * - Autorise une nouvelle demande après REJECTED ou pour représenter un AUTRE organisme.
    * - Enregistre l'événement d'audit `PARTNERSHIP_SUBMITTED`.
@@ -1450,9 +1472,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   /**
    * Traçabilité obligatoire des accès aux pièces justificatives confidentielles
-   * (GET /partner-organization-requests/{requestId}/documents/{documentId}[/content]) :
-   * Chaque consultation de métadonnées/aperçu ou téléchargement par un administrateur
-   * génère une entrée d'audit `PARTNERSHIP_DOCUMENT_ACCESSED`.
+   * (GET /admin/partnership-requests/{requestId}/documents/{documentId}/download) :
+   * Chaque consultation ou téléchargement par un administrateur génère une entrée d'audit `PARTNERSHIP_DOCUMENT_ACCESSED`.
    */
   const recordAdminDocumentAccess: AppContextValue['recordAdminDocumentAccess'] = (
     requestId,
@@ -1466,8 +1487,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         'PARTNERSHIP_DOCUMENT_ACCESSED',
         `${doc.fileName} (${req?.officialName || requestId})`,
         mode === 'DOWNLOAD'
-          ? `Téléchargement sécurisé du document justificatif confidentiel (${doc.category}) via /partner-organization-requests/${requestId}/documents/${doc.id}/content.`
-          : `Consultation sécurisée de la pièce justificative confidentielle (${doc.category}) via /partner-organization-requests/${requestId}/documents/${doc.id}.`,
+          ? `Téléchargement sécurisé du document justificatif confidentiel (${doc.category}) via /admin/partnership-requests/${requestId}/documents/${doc.id}/download.`
+          : `Consultation sécurisée de la pièce justificative confidentielle (${doc.category}) sur /admin/partnership-requests/${requestId}.`,
         {
           targetType: 'PARTNERSHIP_DOCUMENT',
           targetId: doc.id,
@@ -1558,86 +1579,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     showToast(`Rattachement OrganizationMembership (${memberRole}) enregistré.`);
   };
 
-  /**
-   * Inscription d'un étudiant conforme à RegisterStudentRequest (OpenAPI 1.1) :
-   * Les champs académiques sont optionnels à l'inscription ; s'ils ne sont pas fournis,
-   * ils restent vides ('') sans jamais être remplacés par de fausses valeurs.
-   */
-  const registerStudentAccount: AppContextValue['registerStudentAccount'] = (payload) => {
-    const newStuId = `stu-${Date.now()}`;
-    const newUserId = `usr-stu-${Date.now()}`;
-    const newStudent: StudentProfile = {
-      id: newStuId,
-      userId: newUserId,
-      firstName: payload.firstName.trim(),
-      lastName: payload.lastName.trim(),
-      email: payload.email.trim(),
-      isMinor: false,
-      nationality: payload.nationality.trim() || 'Cameroun',
-      residenceCountry: payload.residenceCountry.trim() || 'Cameroun',
-      city: '',
-      highestDiplomaObtained: payload.highestDiplomaObtained || '',
-      highestDiplomaName: payload.highestDiplomaObtained || '',
-      currentStudyLevel: payload.currentStudyLevel || '',
-      targetStudyLevel: payload.targetStudyLevel || '',
-      studyDomain: payload.studyDomain || '',
-      currentInstitution: '',
-      academicYear: '2026-2027',
-      averageGrade: null,
-      gradingScale: 'SUR_20',
-      normalizedGradeOut20: null,
-      languages: [{ language: 'Français', level: 'C1' }],
-      preferredDestinationCountries: [],
-      preferredFundingTypes: [],
-      institutionalVisibilityEnabled: false,
-      allowAcademicScoreSharing: false,
-      savedScholarshipIds: [],
-      updatedAt: '2026-11-24',
-      academicRecords: payload.highestDiplomaObtained
-        ? [
-            {
-              id: `rec-${newStuId}-1`,
-              diplomaLevel: payload.highestDiplomaObtained,
-              diplomaName: payload.highestDiplomaObtained,
-              institutionName: 'Établissement à compléter',
-              institutionCountry: payload.residenceCountry.trim() || 'Cameroun',
-              obtained: true,
-              completionYear: 2026,
-              gradingScale: 'SUR_20',
-              grade: null,
-              normalizedGradeOut20: null,
-              officialEquivalenceVerified: false,
-            },
-          ]
-        : [],
-    };
-    newStudent.profileCompletion = computeStudentProfileCompletion(newStudent);
-
-    const newUser: UserAccount = {
-      id: newUserId,
-      email: payload.email.trim(),
-      fullName: `${payload.firstName.trim()} ${payload.lastName.trim()}`,
-      role: 'STUDENT',
-      active: true,
-      createdAt: '2026-11-24',
-      lastLoginAt: '2026-11-24',
-      linkedEntityId: newStuId,
-    };
-
-    setState((prev) => ({
-      ...prev,
-      currentUserId: newUserId,
-      isAuthenticated: true,
-      users: [newUser, ...prev.users],
-      students: [newStudent, ...prev.students],
-    }));
-
-    showToast(
-      newStudent.profileCompletion.readyForEligibility
-        ? `Compte créé pour ${newUser.fullName} (Simulation).`
-        : `Compte créé pour ${newUser.fullName}. Complète ton profil académique quand tu le souhaites.`
-    );
-  };
+  // Legacy registerStudentAccount removed in FE-005 (replaced by registerPublicStudentAccount)
 
   const updateStudentProfile = (studentId: string, patch: Partial<StudentProfile>) => {
     setState((prev) => {
@@ -2354,8 +2296,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         return deriveLegacyUserAccountFields({
           ...u,
           role: newRole,
-          activeRole: newRole,
+          activeWorkspace: newRole,
           grantedRoles: nextGranted,
+          availableWorkspaces: nextGranted,
         });
       });
       const auditLogs = appendAuditLog(
@@ -2660,7 +2603,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         decidePartnerOrganizationRequest,
         recordAdminDocumentAccess,
         addOrganizationMemberRole,
-        registerStudentAccount,
         updateStudentProfile,
         addStudentAcademicRecord,
         removeStudentAcademicRecord,

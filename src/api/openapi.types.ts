@@ -1,9 +1,9 @@
 /**
- * Types et DTOs générés depuis le contrat de référence OpenAPI 3.0.3 :
- * SCHOLARFIND_API_Contrat_1.2_compatible.yaml (version 1.2.0, évolution additive de 1.1.0)
+ * Types et DTOs alignés sur le contrat canonique OpenAPI 3.0.3 :
+ * contracts/openapi/scholarfind-api.yaml (version 1.2.0 — source unique de vérité)
  *
  * IMPORTANT :
- * - Ce fichier représente exactement les schémas "wire" (JSON) du futur backend Java Spring Boot.
+ * - Ce fichier représente exactement les schémas "wire" (JSON / multipart / binaire) du backend Java Spring Boot.
  * - Les composants React ne doivent pas dépendre directement de ces DTOs lorsque le format UI diffère :
  *   utiliser systématiquement les adaptateurs dans `src/api/adapters/`.
  */
@@ -125,54 +125,71 @@ export interface ApiPageInfo {
 
 export type ApiOrganizationMemberRole = 'OWNER' | 'ORG_ADMIN' | 'MANAGER' | 'EVALUATOR';
 
-export type ApiOrganizationMembershipStatus = 'ACTIVE' | 'INVITED' | 'SUSPENDED' | 'REVOKED';
+export type ApiOrganizationMembershipStatus = 'INVITED' | 'ACTIVE' | 'SUSPENDED' | 'REVOKED';
 
-export interface ApiOrganizationMembershipDto {
-  id: string;
-  userId: string;
-  userFullName?: string;
-  userEmail?: string;
+export type ApiEvaluatorPermissionLevel = 'LECTURE_SEULE' | 'EVALUATION_DOSSIERS' | 'DECISION_FINALE';
+
+export interface ApiOrganizationMembershipSummaryDto {
   organizationId: string;
   organizationName: string;
   memberRole: ApiOrganizationMemberRole;
   status: ApiOrganizationMembershipStatus;
-  joinedAt: string;
-  grantedByUserId?: string | null;
 }
 
-export interface ApiUpsertOrganizationMembershipRequest {
+export interface ApiOrganizationMembershipDto {
+  id: string;
+  organizationId: string;
+  userId: string;
+  fullName: string;
   email: string;
-  fullName?: string;
+  jobTitle?: string | null;
   memberRole: ApiOrganizationMemberRole;
+  permissionLevel?: ApiEvaluatorPermissionLevel | null;
+  status: ApiOrganizationMembershipStatus;
+  invitedByUserId?: string | null;
+  joinedAt?: string | null;
+  createdAt: string;
 }
 
-export interface ApiUpdateOrganizationMembershipRequest {
+export interface ApiAddOrganizationMemberRequest {
+  email: string;
+  memberRole: ApiOrganizationMemberRole;
+  jobTitle?: string;
+  permissionLevel?: ApiEvaluatorPermissionLevel;
+}
+
+export interface ApiUpdateOrganizationMemberRequest {
   memberRole?: ApiOrganizationMemberRole;
+  permissionLevel?: ApiEvaluatorPermissionLevel;
   status?: ApiOrganizationMembershipStatus;
+  jobTitle?: string;
+  reason?: string;
 }
 
 export interface ApiUserAccountDto {
   id: string;
   fullName: string;
   email: string;
-  /** Source de vérité unique des rôles plateforme attribués */
-  grantedRoles: ApiUserRole[];
-  /** Espace de travail actuellement actif */
-  activeRole: ApiUserRole;
-  /** Identifiant du profil étudiant associé */
-  studentProfileId?: string | null;
-  /** Appartenances aux organismes partenaires avec rôle interne (OWNER, ORG_ADMIN, MANAGER, EVALUATOR) */
-  organizationMemberships: ApiOrganizationMembershipDto[];
-  /** Identifiant de l'organisme actuellement sélectionné */
-  activeOrganizationId?: string | null;
-  active: boolean;
   emailVerified: boolean;
+  emailVerifiedAt: string | null;
+  /** Source de vérité contractuelle unique des rôles attribués par le backend */
+  grantedRoles: ApiUserRole[];
+  /** Espaces accessibles dans la session courante */
+  availableWorkspaces: ApiUserRole[];
+  /** Espace de travail actuellement actif */
+  activeWorkspace: ApiUserRole;
+  /** Identifiant de l'organisme actuellement sélectionné (nullable) */
+  activeOrganizationId: string | null;
+  /** Identifiant du profil étudiant associé (nullable) */
+  studentProfileId: string | null;
+  /** Appartenances résumées aux organismes partenaires */
+  organizationMemberships: ApiOrganizationMembershipSummaryDto[];
+  active: boolean;
   createdAt: string;
-  lastLoginAt?: string | null;
-  /** @deprecated Dérivé de activeRole pour compatibilité v1.0/v1.1 */
-  role: ApiUserRole;
-  /** @deprecated Dérivé de activeOrganizationId ou studentProfileId pour compatibilité v1.0/v1.1 */
-  linkedEntityId: string;
+  /** @deprecated Dérivé côté serveur depuis `activeWorkspace` pour compatibilité transitoire uniquement */
+  readonly role?: ApiUserRole;
+  /** @deprecated Dérivé côté serveur depuis `activeOrganizationId` ou `studentProfileId` */
+  readonly linkedEntityId?: string | null;
 }
 
 export interface ApiRegisterStudentRequest {
@@ -180,10 +197,10 @@ export interface ApiRegisterStudentRequest {
   lastName: string;
   email: string;
   password: string;
-  nationality: string;
-  residenceCountry: string;
-  acceptedTerms: true;
-  acceptedPrivacy: true;
+  termsAccepted: boolean;
+  privacyNoticeAcknowledged: boolean;
+  nationality?: string;
+  residenceCountry?: string;
   highestDiplomaObtained?: ApiAcademicLevel;
   currentStudyLevel?: ApiAcademicLevel;
   targetStudyLevel?: ApiAcademicLevel;
@@ -728,7 +745,8 @@ export interface ApiAddEvaluatorRequest {
 
 export interface ApiOrganizationProfileDto {
   id: string;
-  userId: string;
+  /** @deprecated Dérivé du `OWNER` actif principal dans `members` */
+  readonly userId?: string | null;
   officialName: string;
   type: ApiOrganizationType;
   country: string;
@@ -743,7 +761,9 @@ export interface ApiOrganizationProfileDto {
   verificationStatus: 'VERIFIED' | 'PENDING' | 'SUSPENDED' | 'REJECTED';
   verifiedAt?: string | null;
   activePlan: ApiPlanTierId;
-  evaluators: ApiEvaluatorMemberDto[];
+  /** @deprecated Projection en lecture seule des membres `EVALUATOR` issus de `members` */
+  readonly evaluators: ApiEvaluatorMemberDto[];
+  members: ApiOrganizationMembershipDto[];
 }
 
 export interface ApiUpdateOrganizationProfileRequest {
@@ -913,11 +933,11 @@ export type ApiAuditTargetType =
 
 export interface ApiAuditLogEntryDto {
   id: string;
-  timestamp: string;
+  occurredAt: string;
   actorUserId?: string | null;
   actorName: string;
   actorRole: ApiAuditActorRole;
-  actorRolesSnapshot: ApiAuditActorRole[];
+  actorRolesSnapshot?: string | null;
   actionType: ApiAuditActionType;
   targetType: ApiAuditTargetType;
   targetId: string;
@@ -925,7 +945,7 @@ export interface ApiAuditLogEntryDto {
   previousState?: string | null;
   newState?: string | null;
   reason?: string | null;
-  correlationId: string;
+  correlationId?: string | null;
   details: string;
 }
 
@@ -950,23 +970,44 @@ export interface ApiAdminOverviewResponseDto {
 }
 
 // ============================================================================
-// SCHÉMAS ADDITIFS OPENAPI 1.2 : VÉRIFICATION EMAIL, BASCULE D'ESPACE & DEMANDES ORGANISME PARTENAIRE
+// SCHÉMAS CANONIQUES OPENAPI 1.2.0 : VÉRIFICATION EMAIL, ESPACES, RÔLES & PARTENARIATS
 // ============================================================================
 
 export interface ApiVerifyEmailRequest {
   token: string;
 }
 
-export interface ApiResendVerificationEmailRequest {
+export interface ApiEmailVerificationResponse {
+  verified: boolean;
+  emailVerifiedAt: string;
+  message: string;
+}
+
+export interface ApiResendVerificationRequest {
   email: string;
 }
 
+export interface ApiGenericAcceptedResponse {
+  message: string;
+}
+
 export interface ApiSwitchWorkspaceRequest {
-  targetRole: 'STUDENT' | 'ORGANIZATION';
+  targetRole: ApiUserRole;
   organizationId?: string | null;
 }
 
-export type ApiPartnerRequestStatus =
+export interface ApiWorkspaceSwitchResponse {
+  activeWorkspace: ApiUserRole;
+  activeOrganizationId: string | null;
+  user: ApiUserAccountDto;
+}
+
+export interface ApiUpdateUserRolesRequest {
+  grantedRoles: ApiUserRole[];
+  reason: string;
+}
+
+export type ApiPartnershipRequestStatus =
   | 'DRAFT'
   | 'SUBMITTED'
   | 'UNDER_REVIEW'
@@ -974,138 +1015,101 @@ export type ApiPartnerRequestStatus =
   | 'APPROVED'
   | 'REJECTED';
 
-export type ApiPartnerOrganizationUiType =
-  | 'Entreprise'
-  | 'Université'
-  | 'Fondation'
-  | 'ONG'
-  | 'Institution publique'
-  | 'Autre';
+export type ApiPartnershipDocumentType =
+  | 'REGISTRATION_CERTIFICATE'
+  | 'MANDATE_LETTER'
+  | 'IDENTITY_PROOF'
+  | 'OFFICIAL_STATUTES'
+  | 'OTHER';
 
-export type ApiPartnerDocumentCategory =
-  | 'LEGAL_EXISTENCE'
-  | 'REPRESENTATIVE_AUTHORIZATION'
-  | 'ADDITIONAL_INFO';
-
-export interface ApiPartnerSupportingDocumentDto {
+export interface ApiPartnershipRequestDocumentDto {
   id: string;
-  requestId?: string;
-  name: string;
-  mimeType: 'application/pdf' | 'image/png' | 'image/jpeg';
+  partnershipRequestId: string;
+  documentType: ApiPartnershipDocumentType;
+  originalFileName: string;
+  contentType: string;
   sizeBytes: number;
-  category: ApiPartnerDocumentCategory;
+  checksumSha256: string;
   uploadedAt: string;
-  confidentialPreviewLabel?: string | null;
-  downloadPath?: string;
 }
 
-export interface ApiPartnerDecisionRecordDto {
+export interface ApiPartnershipRequestDto {
   id: string;
-  date: string;
-  actorUserId?: string | null;
-  actorName: string;
-  previousStatus: ApiPartnerRequestStatus;
-  newStatus: ApiPartnerRequestStatus;
-  note: string;
-}
-
-export interface ApiPartnerOrganizationRequestDto {
-  id: string;
-  studentUserId: string;
-  studentId: string;
-  studentFullName: string;
-  studentEmail: string;
-  status: ApiPartnerRequestStatus;
+  applicantUserId: string;
+  status: ApiPartnershipRequestStatus;
+  officialName?: string | null;
+  organizationType?: ApiOrganizationType | null;
+  country?: string | null;
+  city?: string | null;
+  address?: string | null;
+  registrationNumber?: string | null;
+  website?: string | null;
+  officialEmail?: string | null;
+  phoneNumber?: string | null;
+  description?: string | null;
+  applicantJobTitle?: string | null;
+  mandateJustification?: string | null;
+  requestedInfoDetails?: string | null;
+  requestedDocumentTypes?: ApiPartnershipDocumentType[];
+  decisionReason?: string | null;
+  decidedByAdminId?: string | null;
+  createdOrganizationId?: string | null;
+  documents: ApiPartnershipRequestDocumentDto[];
+  submissionCount: number;
   createdAt: string;
   updatedAt: string;
   submittedAt?: string | null;
-  reviewedAt?: string | null;
-  reviewedBy?: string | null;
-  adminFeedback?: string | null;
-  approvedOrganizationId?: string | null;
-  createdMembershipId?: string | null;
-  requestedMemberRole?: ApiOrganizationMemberRole;
-  targetExistingOrganizationId?: string | null;
-  officialName: string;
-  organizationType: ApiPartnerOrganizationUiType;
-  mappedApiType: ApiOrganizationType;
-  country: string;
-  city: string;
-  address: string;
-  website: string;
-  shortDescription: string;
-  legalRegistrationNumber: string;
-  taxIdentificationNumber?: string | null;
-  representativeFullName: string;
-  representativeRole: string;
-  professionalEmail: string;
-  phone: string;
-  documents: ApiPartnerSupportingDocumentDto[];
-  plannedUsage: string[];
-  estimatedScholarshipsPerYear: string;
-  targetAcademicLevels: ApiAcademicLevel[];
-  targetStudyDomains: ApiStudyDomain[];
-  certifiedAccurate: boolean;
-  decisionHistory: ApiPartnerDecisionRecordDto[];
+  decidedAt?: string | null;
 }
 
-export interface ApiSavePartnerOrganizationDraftRequest {
-  requestId?: string | null;
-  targetExistingOrganizationId?: string | null;
+export interface ApiCreatePartnershipRequestDraft {
   officialName?: string;
-  organizationType?: ApiPartnerOrganizationUiType;
+  organizationType?: ApiOrganizationType;
   country?: string;
   city?: string;
   address?: string;
+  registrationNumber?: string;
   website?: string;
-  shortDescription?: string;
-  legalRegistrationNumber?: string;
-  taxIdentificationNumber?: string | null;
-  representativeFullName?: string;
-  representativeRole?: string;
-  professionalEmail?: string;
-  phone?: string;
-  plannedUsage?: string[];
-  estimatedScholarshipsPerYear?: string;
-  targetAcademicLevels?: ApiAcademicLevel[];
-  targetStudyDomains?: ApiStudyDomain[];
-  certifiedAccurate?: boolean;
+  officialEmail?: string;
+  phoneNumber?: string;
+  description?: string;
+  applicantJobTitle?: string;
+  mandateJustification?: string;
 }
 
-export interface ApiSubmitPartnerOrganizationRequest {
-  requestId?: string | null;
-  targetExistingOrganizationId?: string | null;
-  officialName: string;
-  organizationType: ApiPartnerOrganizationUiType;
-  country: string;
-  city: string;
-  address: string;
-  website: string;
-  shortDescription: string;
-  legalRegistrationNumber: string;
-  taxIdentificationNumber?: string | null;
-  representativeFullName: string;
-  representativeRole: string;
-  professionalEmail: string;
-  phone: string;
-  plannedUsage: string[];
-  estimatedScholarshipsPerYear: string;
-  targetAcademicLevels: ApiAcademicLevel[];
-  targetStudyDomains: ApiStudyDomain[];
-  certifiedAccurate: true;
+export type ApiUpdatePartnershipRequestDraft = ApiCreatePartnershipRequestDraft;
+
+export interface ApiStartPartnershipReviewRequest {
+  note?: string;
 }
 
-export type ApiUpsertPartnerOrganizationRequest = ApiSubmitPartnerOrganizationRequest;
-
-export interface ApiDecidePartnerOrganizationRequest {
-  newStatus: 'UNDER_REVIEW' | 'MORE_INFO_REQUIRED' | 'APPROVED' | 'REJECTED';
-  note: string;
-  confirmDecision: true;
-  assignedMemberRole?: ApiOrganizationMemberRole;
-  targetOrganizationId?: string | null;
+export interface ApiPartnershipRequestMoreInfoRequest {
+  reason: string;
+  requestedDocumentTypes?: ApiPartnershipDocumentType[];
 }
 
-export interface ApiPartnerOrganizationRequestPageDto {
-  content: ApiPartnerOrganizationRequestDto[];
+export interface ApiApprovePartnershipRequest {
+  decisionNote?: string;
+  existingOrganizationId?: string | null;
+}
+
+export interface ApiPartnershipDecisionReasonRequest {
+  reason: string;
+}
+
+export interface ApiPartnershipRequestPageDto {
+  content: ApiPartnershipRequestDto[];
   page: ApiPageInfo;
+}
+
+export interface ApiUploadPartnershipDocumentRequest {
+  documentType: ApiPartnershipDocumentType;
+  file: File | Blob;
+  fileName?: string;
+}
+
+export interface ApiBinaryDocumentDownload {
+  blob: Blob;
+  contentType: string;
+  fileName: string | null;
 }

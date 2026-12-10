@@ -74,13 +74,11 @@ export const WorkspaceLayout: React.FC<{ workspaceRole: UserRole }> = ({
       currentUser.grantedRoles?.includes('ORGANIZATION')
   );
 
-  // Synchronise l'espace actif : conserve le compte courant s'il possède la double permission (STUDENT + ORGANIZATION)
+  // Synchronise l'espace actif : conserve le compte courant s'il possède la permission requise
   useEffect(() => {
-    if (currentUser.role !== workspaceRole) {
-      if (
-        (workspaceRole === 'STUDENT' || workspaceRole === 'ORGANIZATION') &&
-        currentUser.grantedRoles?.includes(workspaceRole)
-      ) {
+    const activeWorkspace = currentUser.activeWorkspace || currentUser.role;
+    if (activeWorkspace !== workspaceRole) {
+      if (currentUser.grantedRoles?.includes(workspaceRole)) {
         switchAuthorizedWorkspace(workspaceRole);
       } else {
         switchDemoRole(workspaceRole);

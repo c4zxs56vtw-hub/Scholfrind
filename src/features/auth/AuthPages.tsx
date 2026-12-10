@@ -19,7 +19,6 @@ import {
   UserPlus,
 } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
-import { authApiService } from '../../api/services/scholarfindServices';
 import {
   evaluatePasswordStrength,
   PasswordStrengthReport,
@@ -193,9 +192,6 @@ export const LoginPage: React.FC = () => {
 
     setIsSubmitting(true);
     try {
-      await authApiService
-        .loginUser({ email: email.trim(), password })
-        .catch(() => null);
       const res = await authenticateUser(email, password, rememberMe);
       if (!res.success || !res.user) {
         setErrorMsg(
@@ -206,8 +202,10 @@ export const LoginPage: React.FC = () => {
         return;
       }
 
-      // Redirection automatique basée exclusivement sur les permissions retournées
-      const destination = resolveDefaultWorkspacePathForRole(res.user.role);
+      // Redirection automatique basée exclusivement sur l'espace actif retourné
+      const destination = resolveDefaultWorkspacePathForRole(
+        res.user.activeWorkspace || res.user.role
+      );
       navigate(destination);
     } finally {
       setIsSubmitting(false);
@@ -529,8 +527,8 @@ export const RegisterPage: React.FC = () => {
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
-  const [acceptedTerms, setAcceptedTerms] = useState(false);
-  const [acceptedPrivacy, setAcceptedPrivacy] = useState(false);
+  const [termsAccepted, setTermsAccepted] = useState(false);
+  const [privacyNoticeAcknowledged, setPrivacyNoticeAcknowledged] = useState(false);
 
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -571,31 +569,22 @@ export const RegisterPage: React.FC = () => {
       return;
     }
 
-    if (!acceptedTerms || !acceptedPrivacy) {
+    if (!termsAccepted || !privacyNoticeAcknowledged) {
       setErrorMsg(
-        'Vous devez accepter les conditions générales d’utilisation et la politique de confidentialité.'
+        'Vous devez accepter les conditions générales d’utilisation et reconnaître la politique de confidentialité.'
       );
       return;
     }
 
     setIsSubmitting(true);
     try {
-      await authApiService
-        .registerPublicStudent({
-          firstName: firstName.trim(),
-          lastName: lastName.trim(),
-          email: email.trim(),
-          password,
-        })
-        .catch(() => null);
-
       const res = await registerPublicStudentAccount({
         firstName,
         lastName,
         email,
         password,
-        acceptedTerms,
-        acceptedPrivacy,
+        termsAccepted,
+        privacyNoticeAcknowledged,
       });
 
       if (!res.success) {
@@ -862,8 +851,8 @@ export const RegisterPage: React.FC = () => {
               <label className="flex items-start gap-2.5 cursor-pointer text-xs text-[#203454]">
                 <input
                   type="checkbox"
-                  checked={acceptedTerms}
-                  onChange={(e) => setAcceptedTerms(e.target.checked)}
+                  checked={termsAccepted}
+                  onChange={(e) => setTermsAccepted(e.target.checked)}
                   className="mt-0.5 h-4 w-4 shrink-0 rounded border-[#C5D1E5] text-[#3457D5] focus:ring-[#3457D5]"
                 />
                 <span>
@@ -878,8 +867,8 @@ export const RegisterPage: React.FC = () => {
               <label className="flex items-start gap-2.5 cursor-pointer text-xs text-[#203454]">
                 <input
                   type="checkbox"
-                  checked={acceptedPrivacy}
-                  onChange={(e) => setAcceptedPrivacy(e.target.checked)}
+                  checked={privacyNoticeAcknowledged}
+                  onChange={(e) => setPrivacyNoticeAcknowledged(e.target.checked)}
                   className="mt-0.5 h-4 w-4 shrink-0 rounded border-[#C5D1E5] text-[#3457D5] focus:ring-[#3457D5]"
                 />
                 <span>
@@ -1016,8 +1005,7 @@ export const ForgotPasswordPage: React.FC<{
 
     setIsSubmitting(true);
     try {
-      await authApiService.requestPasswordReset(cleanEmail).catch(() => null);
-      // Sécurité : toujours afficher l'écran générique sans révéler si l'email existe
+      // Mode démonstration FE-005 : l'appel réel POST /auth/password/forgot est réservé à FE-010C
       setStep('LINK_SENT');
     } finally {
       setIsSubmitting(false);
@@ -1042,8 +1030,7 @@ export const ForgotPasswordPage: React.FC<{
 
     setIsSubmitting(true);
     try {
-      const token = searchParams.get('token') || 'demo-reset-token-2026';
-      await authApiService.resetPassword(token, newPassword).catch(() => null);
+      // Mode démonstration FE-005 : l'appel réel POST /auth/password/reset est réservé à FE-010C
       setStep('RESET_CONFIRMED');
     } finally {
       setIsSubmitting(false);

@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
 import { UserRole } from '../../types';
+import { resolveDefaultWorkspacePathForRole } from '../../features/auth/authAndPartnerLogic';
 
 export const PublicLayout: React.FC = () => {
   const {
@@ -60,6 +61,8 @@ export const PublicLayout: React.FC = () => {
     navigate('/');
   };
 
+  const activeWorkspace = currentUser.activeWorkspace || currentUser.role;
+  const activeWorkspacePath = resolveDefaultWorkspacePathForRole(activeWorkspace);
   const studentInitials = `${currentStudent.firstName.charAt(0)}${currentStudent.lastName.charAt(0)}`;
   const isOrganismesSection =
     location.pathname.startsWith('/organismes') ||
@@ -67,7 +70,7 @@ export const PublicLayout: React.FC = () => {
 
   // Affiche la barre inférieure mobile permanente pour l'étudiant connecté (ex: sur /bourses, /bourses/:id)
   const showStudentMobileBottomBar =
-    isAuthenticated && currentUser.role === 'STUDENT';
+    isAuthenticated && activeWorkspace === 'STUDENT';
 
   const studentBottomNavItems = [
     {
@@ -171,7 +174,7 @@ export const PublicLayout: React.FC = () => {
             </NavLink>
             {isAuthenticated && (
               <NavLink
-                to="/etudiant/tableau-de-bord"
+                to={activeWorkspacePath}
                 className={({ isActive }) =>
                   `transition-colors whitespace-nowrap py-1 ${
                     isActive
@@ -271,7 +274,7 @@ export const PublicLayout: React.FC = () => {
             {isAuthenticated ? (
               <div className="flex items-center gap-2">
                 <Link
-                  to="/etudiant/tableau-de-bord"
+                  to={activeWorkspacePath}
                   className="hidden sm:inline-flex items-center min-h-[38px] px-3.5 py-2 text-xs font-semibold text-[#3457D5] bg-[#3457D5]/10 hover:bg-[#3457D5] hover:text-white rounded-xl transition-colors whitespace-nowrap shrink-0"
                 >
                   Mon espace
@@ -394,7 +397,7 @@ export const PublicLayout: React.FC = () => {
           </Link>
           {isAuthenticated ? (
             <Link
-              to="/etudiant/tableau-de-bord"
+              to={activeWorkspacePath}
               className="min-h-[36px] inline-flex items-center whitespace-nowrap text-[#3457D5] font-semibold"
             >
               Mon espace

@@ -288,7 +288,7 @@ export const AdminUsersPage: React.FC = () => {
                     <select
                       id={`mobile-role-${u.id}`}
                       aria-label={`Rôle de ${u.fullName}`}
-                      value={u.activeRole || u.role}
+                      value={u.activeWorkspace || u.role}
                       onChange={(e) =>
                         changeUserRole(u.id, e.target.value as UserRole)
                       }
@@ -386,7 +386,7 @@ export const AdminUsersPage: React.FC = () => {
                     <td className="py-3 px-4">
                       <select
                         aria-label={`Rôle de ${u.fullName}`}
-                        value={u.activeRole || u.role}
+                        value={u.activeWorkspace || u.role}
                         onChange={(e) =>
                           changeUserRole(u.id, e.target.value as UserRole)
                         }
@@ -977,7 +977,7 @@ export const AdminOrganizationsPage: React.FC = () => {
                 Accès confidentiel journalisé (PARTNERSHIP_DOCUMENT_ACCESSED)
               </span>
               <code className="font-mono text-[11px]">
-                GET /partner-organization-requests/{previewDoc.requestId}/documents/{previewDoc.doc.id}
+                GET /admin/partnership-requests/{previewDoc.requestId}/documents/{previewDoc.doc.id}/download
               </code>
             </div>
             <div className="rounded-xl border border-[#DCE6F7] bg-[#F8FAFD] p-3.5 space-y-1">
@@ -1010,7 +1010,7 @@ export const AdminOrganizationsPage: React.FC = () => {
                   )
                 }
               >
-                Télécharger une copie sécurisée (/content)
+                Télécharger une copie sécurisée (/download)
               </Button>
             </div>
           </div>
@@ -2325,8 +2325,8 @@ export const AdminSettingsPage: React.FC = () => {
             </div>
             <div className="flex flex-wrap items-center gap-2">
               <a
-                href="/SCHOLARFIND_API_Contrat_1.2_compatible.yaml"
-                download="SCHOLARFIND_API_Contrat_1.2_compatible.yaml"
+                href="/scholarfind-api.yaml"
+                download="scholarfind-api.yaml"
                 className="min-h-[44px] sm:min-h-[36px] inline-flex items-center gap-1.5 rounded-xl border border-[#3457D5] bg-[#EBF0FF] px-3 py-1.5 text-xs font-bold text-[#3457D5] hover:bg-[#3457D5] hover:text-white transition-colors"
               >
                 <Download className="h-3.5 w-3.5 shrink-0" />
@@ -2344,13 +2344,18 @@ export const AdminSettingsPage: React.FC = () => {
                 <Button
                   variant="secondary"
                   size="sm"
+                  disabled
+                  title="Activation réservée au lot FE-010B après validation GREEN de SF-010B"
                   onClick={() => setApiMode('real')}
                 >
-                  Tester le mode API réel (localhost:8080)
+                  Mode API réel verrouillé (réservé FE-010B)
                 </Button>
               )}
             </div>
           </div>
+          <p className="text-[11px] text-[#69768C]">
+            Phase actuelle : <strong>FE-005 (Synchronisation contractuelle)</strong>. L’activation du mode API réel est volontairement verrouillée jusqu’à l’intégration de <strong>FE-010B</strong>.
+          </p>
         </div>
       </Panel>
 
@@ -2367,7 +2372,7 @@ export const AdminSettingsPage: React.FC = () => {
             (Architecture monolithe modulaire, approche Contract-First et méthodologie TDD).
           </p>
           <p>
-            L’authentification JWT, la rotation et révocation des refresh tokens (cookie HttpOnly, Secure, SameSite=Strict), la protection CSRF/CORS, le chiffrement des données à caractère personnel (Loi camerounaise n° 2024/017 du 23 décembre 2024) et l’audit systématique des accès aux pièces justificatives confidentielles sont appliqués de bout en bout.
+            L’authentification JWT, la rotation et révocation des refresh tokens (cookie <code className="font-mono">sf_refresh</code> HttpOnly, Secure en production, SameSite=Lax, Path=/api/v1/auth), la protection CSRF/CORS, le chiffrement des données à caractère personnel (Loi camerounaise n° 2024/017 du 23 décembre 2024) et l’audit systématique des accès aux pièces justificatives confidentielles sont appliqués de bout en bout.
           </p>
           <div>
             <Button variant="danger" size="sm" onClick={resetDemoData}>

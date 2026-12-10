@@ -30,7 +30,9 @@ import {
 import {
   AcademicLevel,
   ApplicationStatus,
+  EvaluatorMember,
   FundingType,
+  OrganizationProfile,
   PlanTierId,
   Scholarship,
   StudyDomain,
@@ -392,7 +394,7 @@ export const OrganizationProfilePage: React.FC = () => {
               <select
                 id="org-type"
                 value={type}
-                onChange={(e) => setType(e.target.value as any)}
+                onChange={(e) => setType(e.target.value as OrganizationProfile['type'])}
                 className="w-full px-3 py-2 bg-white border border-[#E6ECF5] rounded-xl"
               >
                 <option value="Université">Université / Grande École</option>
@@ -1688,7 +1690,7 @@ export const OrganizationEvaluationsPage: React.FC = () => {
                 />
                 <select
                   value={evalPerm}
-                  onChange={(e) => setEvalPerm(e.target.value as any)}
+                  onChange={(e) => setEvalPerm(e.target.value as EvaluatorMember['permissionLevel'])}
                   aria-label="Niveau de permission"
                   className="w-full px-3 py-1.5 bg-white border border-[#E6ECF5] rounded-xl"
                 >

@@ -27,7 +27,29 @@ export interface HttpRequestOptions {
   path: string;
   query?: Record<string, string | number | boolean | undefined | null>;
   body?: unknown;
+  bodyType?: 'json' | 'multipart';
+  responseType?: 'json' | 'blob' | 'void';
   headers?: Record<string, string>;
+}
+
+export interface HttpBinaryResponse {
+  blob: Blob;
+  contentType: string;
+  fileName: string | null;
+}
+
+export function parseContentDispositionFileName(header: string | null): string | null {
+  if (!header) return null;
+  const utf8Match = header.match(/filename\*=UTF-8''([^;]+)/i);
+  if (utf8Match?.[1]) {
+    try {
+      return decodeURIComponent(utf8Match[1].trim());
+    } catch {
+      return utf8Match[1].trim();
+    }
+  }
+  const basicMatch = header.match(/filename="?([^";]+)"?/i);
+  return basicMatch?.[1]?.trim() || null;
 }
 
 /**
@@ -46,13 +68,13 @@ export async function executeHttpRequest<TResponse>(options: HttpRequestOptions)
       path: options.path,
       code: 'MOCK_MODE_ACTIVE',
       message:
-        'Le frontend est actuellement en mode démonstration (mock). Activez le mode API réel dans les paramètres administrateur uniquement lorsque le serveur Spring Boot est démarré.',
+        'Le frontend est actuellement en mode démonstration (mock). Activez le mode API réel lors de FE-010B uniquement lorsque le serveur Spring Boot est démarré.',
     });
   }
 
   const baseUrl = config.baseUrl.replace(/\/+$/, '');
   const cleanPath = options.path.startsWith('/') ? options.path : `/${options.path}`;
-  const url = new URL(`${baseUrl}${cleanPath}`);
+  const url = new URL(`${baseUrl}${cleanPath}`, typeof window !== 'undefined' ? window.location.origin : 'http://localhost');
 
   if (options.query) {
     Object.entries(options.query).forEach(([key, value]) => {
@@ -62,12 +84,16 @@ export async function executeHttpRequest<TResponse>(options: HttpRequestOptions)
     });
   }
 
+  const isMultipart =
+    options.bodyType === 'multipart' ||
+    (typeof FormData !== 'undefined' && options.body instanceof FormData);
+
   const headers: Record<string, string> = {
-    Accept: 'application/json',
+    Accept: options.responseType === 'blob' ? 'application/octet-stream, application/json' : 'application/json',
     ...options.headers,
   };
 
-  if (options.body !== undefined) {
+  if (options.body !== undefined && !isMultipart) {
     headers['Content-Type'] = 'application/json';
   }
 
@@ -75,12 +101,19 @@ export async function executeHttpRequest<TResponse>(options: HttpRequestOptions)
     headers['Authorization'] = `Bearer ${config.accessToken}`;
   }
 
+  const requestBody: BodyInit | undefined =
+    options.body === undefined
+      ? undefined
+      : isMultipart
+      ? (options.body as FormData)
+      : JSON.stringify(options.body);
+
   let response: Response;
   try {
     response = await fetch(url.toString(), {
       method: options.method || 'GET',
       headers,
-      body: options.body !== undefined ? JSON.stringify(options.body) : undefined,
+      body: requestBody,
       credentials: 'include',
     });
   } catch {
@@ -92,8 +125,22 @@ export async function executeHttpRequest<TResponse>(options: HttpRequestOptions)
     });
   }
 
-  if (response.status === 204) {
-    return undefined as unknown as TResponse;
+  if (response.status === 204 || options.responseType === 'void') {
+    if (!response.ok) {
+      // Handle non-2xx even on void responses if body exists
+    } else {
+      return undefined as unknown as TResponse;
+    }
+  }
+
+  if (response.ok && options.responseType === 'blob') {
+    const blob = await response.blob();
+    const binaryResult: HttpBinaryResponse = {
+      blob,
+      contentType: response.headers.get('Content-Type') || blob.type || 'application/octet-stream',
+      fileName: parseContentDispositionFileName(response.headers.get('Content-Disposition')),
+    };
+    return binaryResult as unknown as TResponse;
   }
 
   const text = await response.text();

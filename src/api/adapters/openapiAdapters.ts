@@ -3,14 +3,20 @@ import {
   ApplicationRecord,
   ApplicationStatus,
   AppNotification,
+  AuditActorRole,
+  AuditLogEntry,
   CommercialSubscription,
   DuplicateCandidate,
   OfficialSource,
+  PartnerOrganizationRequest,
+  PartnerOrganizationUiType,
+  PartnerSupportingDocument,
   ProfileCompletion,
   PublicationStatus,
   Scholarship,
   ScholarshipDraft,
   StudentProfile,
+  UserAccount,
 } from '../../types';
 import {
   ApiAcademicRecordDto,
@@ -18,17 +24,28 @@ import {
   ApiApplicationRecordDto,
   ApiApplicationStatus,
   ApiAppNotificationDto,
+  ApiAuditLogEntryDto,
   ApiCommercialSubscriptionDto,
+  ApiCreatePartnershipRequestDraft,
   ApiDuplicateCandidateDto,
   ApiOfficialSourceDto,
   ApiOrganizationPlanDto,
+  ApiOrganizationType,
+  ApiPartnershipDocumentType,
+  ApiPartnershipRequestDocumentDto,
+  ApiPartnershipRequestDto,
   ApiProfileCompletionDto,
   ApiPublicationStatus,
   ApiScholarshipDraftDto,
   ApiScholarshipDto,
   ApiStudentProfileDto,
+  ApiUserAccountDto,
 } from '../openapi.types';
 import { normalizeGradeTo20 } from '../../features/eligibility/eligibilityEngine';
+import {
+  adaptPartnerUiTypeToOpenApi,
+  deriveLegacyUserAccountFields,
+} from '../../features/auth/authAndPartnerLogic';
 
 /**
  * 1. ADAPTATEUR DE STATUT DE SOURCE OFFICIELLE
@@ -575,5 +592,187 @@ export function adaptStudentToAnonymizedCandidateDto(
       level: l.level,
       certification: l.certification ?? null,
     })),
+  };
+}
+
+/**
+ * 9. ADAPTATEURS OPENAPI v1.2.0 : COMPTE UTILISATEUR, PARTENARIATS & JOURNAL D'AUDIT
+ */
+export function adaptApiUserAccountToUi(dto: ApiUserAccountDto): UserAccount {
+  const organizationMemberships = (dto.organizationMemberships || []).map((m) => ({
+    id: `${dto.id}-${m.organizationId}`,
+    membershipId: `${dto.id}-${m.organizationId}`,
+    userId: dto.id,
+    organizationId: m.organizationId,
+    organizationName: m.organizationName,
+    memberRole: m.memberRole,
+    status: m.status,
+    joinedAt: dto.createdAt,
+  }));
+
+  return deriveLegacyUserAccountFields({
+    id: dto.id,
+    email: dto.email,
+    fullName: dto.fullName,
+    grantedRoles: dto.grantedRoles,
+    availableWorkspaces: dto.availableWorkspaces,
+    activeWorkspace: dto.activeWorkspace,
+    activeOrganizationId: dto.activeOrganizationId,
+    studentProfileId: dto.studentProfileId,
+    organizationMemberships,
+    active: dto.active,
+    emailVerified: dto.emailVerified,
+    emailVerifiedAt: dto.emailVerifiedAt,
+    createdAt: dto.createdAt,
+    lastLoginAt: dto.createdAt,
+    linkedStudentId: dto.studentProfileId ?? undefined,
+    linkedOrganizationId: dto.activeOrganizationId ?? undefined,
+  });
+}
+
+export function mapUiPartnerDocumentCategoryToApi(
+  category: PartnerSupportingDocument['category']
+): ApiPartnershipDocumentType {
+  switch (category) {
+    case 'LEGAL_EXISTENCE':
+      return 'REGISTRATION_CERTIFICATE';
+    case 'REPRESENTATIVE_AUTHORIZATION':
+      return 'MANDATE_LETTER';
+    case 'ADDITIONAL_INFO':
+      return 'OTHER';
+  }
+}
+
+export function mapApiPartnershipDocumentTypeToUi(
+  docType: ApiPartnershipDocumentType
+): PartnerSupportingDocument['category'] {
+  switch (docType) {
+    case 'REGISTRATION_CERTIFICATE':
+    case 'OFFICIAL_STATUTES':
+      return 'LEGAL_EXISTENCE';
+    case 'MANDATE_LETTER':
+    case 'IDENTITY_PROOF':
+      return 'REPRESENTATIVE_AUTHORIZATION';
+    case 'OTHER':
+      return 'ADDITIONAL_INFO';
+  }
+}
+
+export function mapApiOrganizationTypeToPartnerUiType(
+  apiType?: ApiOrganizationType | null
+): PartnerOrganizationUiType {
+  switch (apiType) {
+    case 'Université':
+      return 'Université';
+    case 'Fondation':
+      return 'Fondation';
+    case 'ONG':
+      return 'ONG';
+    case 'Entreprise':
+      return 'Entreprise';
+    case 'Ministère':
+    case 'Ambassade':
+      return 'Institution publique';
+    case 'Coopération internationale':
+    default:
+      return 'Autre';
+  }
+}
+
+export function adaptApiPartnershipDocumentToUi(
+  dto: ApiPartnershipRequestDocumentDto
+): PartnerSupportingDocument {
+  return {
+    id: dto.id,
+    category: mapApiPartnershipDocumentTypeToUi(dto.documentType),
+    fileName: dto.originalFileName,
+    mimeType: dto.contentType,
+    sizeBytes: dto.sizeBytes,
+    uploadedAt: dto.uploadedAt,
+    confidentialPreviewSummary: `Justificatif sécurisé (${dto.documentType}) · SHA-256 ${dto.checksumSha256.slice(0, 12)}…`,
+  };
+}
+
+export function adaptUiPartnerRequestToCreateDraft(
+  req: Partial<PartnerOrganizationRequest>
+): ApiCreatePartnershipRequestDraft {
+  const draft: ApiCreatePartnershipRequestDraft = {};
+  if (req.officialName?.trim()) draft.officialName = req.officialName.trim();
+  if (req.organizationType) draft.organizationType = adaptPartnerUiTypeToOpenApi(req.organizationType);
+  if (req.country?.trim()) draft.country = req.country.trim();
+  if (req.city?.trim()) draft.city = req.city.trim();
+  if (req.address?.trim()) draft.address = req.address.trim();
+  if (req.legalRegistrationNumber?.trim()) {
+    draft.registrationNumber = req.legalRegistrationNumber.trim();
+  }
+  if (req.website?.trim()) draft.website = req.website.trim();
+  if (req.professionalEmail?.trim()) draft.officialEmail = req.professionalEmail.trim();
+  if (req.professionalPhone?.trim()) draft.phoneNumber = req.professionalPhone.trim();
+  if (req.description?.trim()) draft.description = req.description.trim();
+  if (req.representativeRole?.trim()) draft.applicantJobTitle = req.representativeRole.trim();
+  if (req.requestMotivation?.trim()) draft.mandateJustification = req.requestMotivation.trim();
+  return draft;
+}
+
+export function adaptApiPartnershipRequestToUi(
+  dto: ApiPartnershipRequestDto,
+  applicantMeta?: { fullName?: string; email?: string; studentId?: string }
+): PartnerOrganizationRequest {
+  return {
+    id: dto.id,
+    applicantUserId: dto.applicantUserId,
+    applicantStudentId: applicantMeta?.studentId || '',
+    applicantFullName: applicantMeta?.fullName || '',
+    applicantEmail: applicantMeta?.email || '',
+    status: dto.status,
+    officialName: dto.officialName || '',
+    organizationType: mapApiOrganizationTypeToPartnerUiType(dto.organizationType),
+    country: dto.country || '',
+    city: dto.city || '',
+    address: dto.address || '',
+    website: dto.website || '',
+    description: dto.description || '',
+    professionalEmail: dto.officialEmail || '',
+    professionalPhone: dto.phoneNumber || '',
+    representativeName: applicantMeta?.fullName || '',
+    representativeRole: dto.applicantJobTitle || '',
+    requestMotivation: dto.mandateJustification || '',
+    legalRegistrationNumber: dto.registrationNumber || '',
+    documents: (dto.documents || []).map(adaptApiPartnershipDocumentToUi),
+    createdAt: dto.createdAt,
+    updatedAt: dto.updatedAt,
+    submittedAt: dto.submittedAt ?? undefined,
+    decidedAt: dto.decidedAt ?? undefined,
+    adminFeedbackNote: dto.requestedInfoDetails ?? undefined,
+    rejectionReason: dto.status === 'REJECTED' ? dto.decisionReason ?? undefined : undefined,
+    createdOrganizationId: dto.createdOrganizationId ?? undefined,
+    decisionHistory: [],
+  };
+}
+
+export function adaptApiAuditLogToUi(dto: ApiAuditLogEntryDto): AuditLogEntry {
+  const parsedSnapshot = dto.actorRolesSnapshot
+    ? (dto.actorRolesSnapshot
+        .split(/[,\s]+/)
+        .map((r) => r.trim())
+        .filter(Boolean) as AuditActorRole[])
+    : undefined;
+
+  return {
+    id: dto.id,
+    timestamp: dto.occurredAt,
+    actorUserId: dto.actorUserId ?? null,
+    actorName: dto.actorName,
+    actorRole: dto.actorRole,
+    actorRolesSnapshot: parsedSnapshot,
+    actionType: dto.actionType,
+    targetType: dto.targetType,
+    targetId: dto.targetId,
+    targetLabel: dto.targetLabel,
+    previousState: dto.previousState ?? null,
+    newState: dto.newState ?? null,
+    reason: dto.reason ?? null,
+    correlationId: dto.correlationId ?? undefined,
+    details: dto.details,
   };
 }

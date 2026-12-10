@@ -96,3 +96,41 @@
 - [x] Vérifier le rendu réel et les parcours utilisateurs dans le navigateur (Desktop 1440x900 et Mobile 390x844).
 - [x] Mettre à jour `etapes.md` avec toutes les tâches réellement terminées.
 - [x] Rédiger le fichier `README.md` complet (présentation, architecture, comptes de démonstration, limites de la simulation et guide d'intégration Spring Boot / PostgreSQL).
+
+---
+
+## Étape 11 — FE-010 GATE A & FE-005 (Synchronisation contractuelle OpenAPI v1.2.0)
+
+> **État d'intégration :** Le frontend **n'est pas encore connecté au backend Spring Boot** (mode `mock` actif et mode API réel verrouillé jusqu'à `FE-010B`).
+
+### Résultat de FE-010 GATE A (Audit technique & contractuel)
+- Audit complet réalisé en lecture seule sur la branche `develop` (`b47d534`) : **41 routes**, **35 interfaces**, **77 méthodes de services API**, **20/20 tests unitaires initiaux**, contrat local non canonique (86 chemins / 109 opérations / 112 schémas), **8 divergences historiques actives et 2 partielles**, `node_modules/` absent, authentification simulée (token en `localStorage`, fallback `.catch(() => null)`, absence de `GET /auth/me`, absence de guards et de CSRF).
+
+### Provenance du contrat canonique & source unique de vérité
+- **Dépôt source (lecture seule) :** `D:\scholarfind-backend` — commit confirmé `8727837f00fd927b662d199121023cfaa05c7976` (`feat(identity): implement transactional student registration and Argon2id password hashing`).
+- **`contracts/openapi/scholarfind-api.yaml`** (`OpenAPI 3.0.3`, `version: 1.2.0`, 90 chemins, 113 opérations, 136 schémas, 727 `$ref`, 0 référence cassée) — SHA-256 : `64a3e43b14c1770857b98ad6c43241067db4d83e8cdadca08c644196a78d1623` (197 540 octets).
+- **`docs/openapi-v1.2-migration-mapping.md`** — SHA-256 : `0c207a995e0c8a56510cd68773afedf70d1a450c0be3e25452bd08fe288a6724` (13 767 octets).
+- **Synchronisation automatique :** `public/scholarfind-api.yaml` est généré et vérifié octet pour octet depuis `contracts/openapi/scholarfind-api.yaml` via `scripts/sync-openapi.mjs` (`npm run openapi:sync` / `npm run openapi:check`). Les anciens fichiers divergents `openapi.yaml` et `public/SCHOLARFIND_API_Contrat_1.2_compatible.yaml` ont été supprimés.
+
+### Corrections effectuées dans FE-005
+- [x] Installation reproductible des dépendances via `npm install` (alignement justifié de `esbuild` de `^0.25.0` à `^0.28.0` dans `package.json` pour satisfaire le `peerOptional` `^0.27.0 || ^0.28.0` de `vite@^8.3.0` sous npm sans `--force` ni `--legacy-peer-deps` ; `bun.lock` conservé, `package-lock.json` généré).
+- [x] Synchronisation complète des DTOs et types (`src/api/openapi.types.ts`, `src/types/index.ts`), des adaptateurs (`src/api/adapters/openapiAdapters.ts`) et de la logique métier (`src/features/auth/authAndPartnerLogic.ts`) : `activeRole` → `activeWorkspace`, `acceptedTerms` → `termsAccepted`, `acceptedPrivacy` → `privacyNoticeAcknowledged`, ajout de `availableWorkspaces` et `emailVerifiedAt`, suppression des valeurs fictives injectées automatiquement à l'inscription et suppression des consentements forcés à `true`.
+- [x] Préparation contractuelle de `GET /auth/me` (`authApiService.getCurrentUser`) sans activer l'intégration réelle.
+- [x] Alignement des routes canoniques de partenariat (`/partnership-requests*`, `/admin/partnership-requests*`, opérations distinctes `/review`, `/request-more-info`, `/approve`, `/reject`, `/download`) et de la gestion multi-rôles (`PUT /admin/users/{userId}/roles`).
+- [x] Préparation du client HTTP (`src/api/httpClient.ts`) pour `multipart/form-data` (`FormData`) et flux binaires (`Blob` + `Content-Disposition`).
+- [x] Suppression du composant obsolète `AuthPage` (avec sélecteur `registerRole`) et des 6 casts `as any` dans `PublicPages.tsx` et `OrganizationPages.tsx`, et verrouillage du bouton de mode API réel dans `AdminSettingsPage` jusqu'à `FE-010B`.
+
+### Commandes d'installation, de validation et de test
+```bash
+npm install
+npm run openapi:check
+npm run test
+npm run lint
+npx tsc --noEmit
+npm run build
+```
+
+### Dépendances backend restantes & points reportés à FE-010B (et suivants)
+- **Prérequis backend pour `FE-010B` :** rapport **GREEN** du lot `SF-010B`, confirmation du port local Spring Boot (ex. `28080`), configuration CORS/proxy même origine, nom exact du header CSRF (`XSRF-TOKEN`) et format effectif de `ApiError` / `AuthResponse`.
+- **Reportés à `FE-010B` :** connexion réelle de `POST /api/v1/auth/register/student`, `POST /api/v1/auth/login` et `GET /api/v1/auth/me`, migration du stockage de `accessToken` de `localStorage` vers la mémoire JS, configuration `VITE_API_MODE` / `VITE_API_BASE_URL` + proxy Vite, protection CSRF (`XSRF-TOKEN`), guards de routes (`ProtectedRoute` / `RoleGuard`), redirection dynamique vers `activeWorkspace`, stratégie temporaire de rechargement (F5) avant `SF-010D`, et masquage des menus/comptes démo en mode API réel.
+- **Reportés aux lots ultérieurs :** `FE-010C` (vérification email & reset mot de passe), `FE-010D` (refresh `sf_refresh`, déconnexion serveur, bascule `/auth/workspace/switch`), `FE-015` (partenariats & membres organismes) et `FE-020` (profil académique complet).
