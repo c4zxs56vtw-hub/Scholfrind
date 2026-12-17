@@ -1,5 +1,13 @@
-import { getApiRuntimeConfig } from '../apiConfig';
-import { executeHttpRequest, HttpBinaryResponse } from '../httpClient';
+import {
+  BACKEND_CAPABILITIES,
+  BackendCapabilityKey,
+  getApiRuntimeConfig,
+} from '../apiConfig';
+import {
+  executeHttpRequest,
+  HttpBinaryResponse,
+  ScholarFindApiError,
+} from '../httpClient';
 import {
   adaptApiAcademicRecordToUi,
   adaptApiApplicationRecordToUi,
@@ -1480,28 +1488,46 @@ export const adminApiService = {
   },
 };
 
+function assertBackendCapability(
+  capability: BackendCapabilityKey,
+  path: string,
+  targetLot: string
+): void {
+  if (!BACKEND_CAPABILITIES[capability]) {
+    throw new ScholarFindApiError({
+      status: 501,
+      path,
+      code: 'FEATURE_NOT_AVAILABLE_YET',
+      message: `Cette fonctionnalité (${path}) n’est pas encore activée sur le backend SCHOLARFIND (prévue dans le lot ${targetLot}).`,
+    });
+  }
+}
+
 // ============================================================================
 // 6. AUTHENTIFICATION, INSCRIPTION PUBLIQUE & RÉCUPÉRATION MOT DE PASSE (/auth/*)
 // ============================================================================
 export const authApiService = {
   /**
-   * operationId: loginUser (périmètre SF-010B — intégration réservée à FE-010B)
+   * operationId: loginUser (périmètre SF-010B — ACTIF en FE-010B)
    * POST /auth/login
    */
   async loginUser(payload: { email: string; password: string }): Promise<ApiAuthResponse | null> {
     const config = getApiRuntimeConfig();
     if (config.mode === 'real') {
+      assertBackendCapability('authLogin', '/auth/login', 'SF-010B');
       return executeHttpRequest<ApiAuthResponse>({
         method: 'POST',
         path: '/auth/login',
         body: payload,
+        skipAuthHeader: true,
+        skipUnauthorizedHandler: true,
       });
     }
     return null;
   },
 
   /**
-   * operationId: registerStudent (périmètre SF-010B — intégration réservée à FE-010B)
+   * operationId: registerStudent (périmètre SF-010B — ACTIF en FE-010B)
    * POST /auth/register/student
    * RÈGLE DE SÉCURITÉ :
    * - L'inscription publique crée exclusivement un compte STUDENT.
@@ -1512,22 +1538,26 @@ export const authApiService = {
     const validRequest = buildRegisterStudentRequest(payload);
     const config = getApiRuntimeConfig();
     if (config.mode === 'real') {
+      assertBackendCapability('authRegister', '/auth/register/student', 'SF-010B');
       return executeHttpRequest<ApiAuthResponse>({
         method: 'POST',
         path: '/auth/register/student',
         body: validRequest,
+        skipAuthHeader: true,
+        skipUnauthorizedHandler: true,
       });
     }
     return null;
   },
 
   /**
-   * operationId: getCurrentUser (périmètre SF-010B — intégration réservée à FE-010B)
+   * operationId: getCurrentUser (périmètre SF-010B — ACTIF en FE-010B)
    * GET /auth/me
    */
   async getCurrentUser(): Promise<ApiUserAccountDto | null> {
     const config = getApiRuntimeConfig();
     if (config.mode === 'real') {
+      assertBackendCapability('authMe', '/auth/me', 'SF-010B');
       return executeHttpRequest<ApiUserAccountDto>({
         method: 'GET',
         path: '/auth/me',
@@ -1537,12 +1567,13 @@ export const authApiService = {
   },
 
   /**
-   * operationId: verifyEmail (périmètre SF-010C — intégration réservée à FE-010C)
+   * operationId: verifyEmail (périmètre SF-010C — BLOQUÉ en mode real jusqu'à FE-010C)
    * POST /auth/verify-email
    */
   async verifyEmailAddress(token: string): Promise<ApiEmailVerificationResponse | null> {
     const config = getApiRuntimeConfig();
     if (config.mode === 'real') {
+      assertBackendCapability('emailVerification', '/auth/verify-email', 'SF-010C');
       return executeHttpRequest<ApiEmailVerificationResponse>({
         method: 'POST',
         path: '/auth/verify-email',
@@ -1553,12 +1584,13 @@ export const authApiService = {
   },
 
   /**
-   * operationId: resendVerificationEmail (périmètre SF-010C — intégration réservée à FE-010C)
+   * operationId: resendVerificationEmail (périmètre SF-010C — BLOQUÉ en mode real jusqu'à FE-010C)
    * POST /auth/resend-verification
    */
   async resendVerificationEmail(email: string): Promise<ApiGenericAcceptedResponse> {
     const config = getApiRuntimeConfig();
     if (config.mode === 'real') {
+      assertBackendCapability('emailVerification', '/auth/resend-verification', 'SF-010C');
       return executeHttpRequest<ApiGenericAcceptedResponse>({
         method: 'POST',
         path: '/auth/resend-verification',
@@ -1572,7 +1604,7 @@ export const authApiService = {
   },
 
   /**
-   * operationId: switchWorkspace (périmètre SF-010D — intégration réservée à FE-010D)
+   * operationId: switchWorkspace (périmètre SF-010D — BLOQUÉ en mode real jusqu'à FE-010D)
    * POST /auth/workspace/switch
    * Permet de basculer vers STUDENT, ORGANIZATION (avec organizationId requis), CURATOR ou ADMIN.
    * N'accorde jamais de nouveaux droits.
@@ -1583,6 +1615,7 @@ export const authApiService = {
   ): Promise<ApiWorkspaceSwitchResponse | null> {
     const config = getApiRuntimeConfig();
     if (config.mode === 'real') {
+      assertBackendCapability('workspaceSwitch', '/auth/workspace/switch', 'SF-010D');
       return executeHttpRequest<ApiWorkspaceSwitchResponse>({
         method: 'POST',
         path: '/auth/workspace/switch',
@@ -1596,12 +1629,13 @@ export const authApiService = {
   },
 
   /**
-   * operationId: refreshSession (périmètre SF-010D — intégration réservée à FE-010D)
+   * operationId: refreshSession (périmètre SF-010D — BLOQUÉ en mode real jusqu'à FE-010D)
    * POST /auth/refresh
    */
   async refreshSession(): Promise<ApiAuthResponse | null> {
     const config = getApiRuntimeConfig();
     if (config.mode === 'real') {
+      assertBackendCapability('sessionRefresh', '/auth/refresh', 'SF-010D');
       return executeHttpRequest<ApiAuthResponse>({
         method: 'POST',
         path: '/auth/refresh',
@@ -1611,12 +1645,13 @@ export const authApiService = {
   },
 
   /**
-   * operationId: logoutUser (périmètre SF-010D — intégration réservée à FE-010D)
+   * operationId: logoutUser (périmètre SF-010D — BLOQUÉ en mode real jusqu'à FE-010D)
    * POST /auth/logout
    */
   async logoutUser(): Promise<void> {
     const config = getApiRuntimeConfig();
     if (config.mode === 'real') {
+      assertBackendCapability('serverLogout', '/auth/logout', 'SF-010D');
       await executeHttpRequest<void>({
         method: 'POST',
         path: '/auth/logout',
@@ -1626,13 +1661,14 @@ export const authApiService = {
   },
 
   /**
-   * operationId: requestPasswordReset
+   * operationId: requestPasswordReset (périmètre SF-010C — BLOQUÉ en mode real jusqu'à FE-010C)
    * POST /auth/password/forgot
    * RÈGLE DE SÉCURITÉ : Réponse générique (202 Accepted) qui ne révèle jamais si l'email existe.
    */
   async requestPasswordReset(email: string): Promise<{ message: string }> {
     const config = getApiRuntimeConfig();
     if (config.mode === 'real') {
+      assertBackendCapability('passwordReset', '/auth/password/forgot', 'SF-010C');
       return executeHttpRequest<{ message: string }>({
         method: 'POST',
         path: '/auth/password/forgot',
@@ -1646,12 +1682,13 @@ export const authApiService = {
   },
 
   /**
-   * operationId: resetPassword
+   * operationId: resetPassword (périmètre SF-010C — BLOQUÉ en mode real jusqu'à FE-010C)
    * POST /auth/password/reset
    */
   async resetPassword(token: string, newPassword: string): Promise<void> {
     const config = getApiRuntimeConfig();
     if (config.mode === 'real') {
+      assertBackendCapability('passwordReset', '/auth/password/reset', 'SF-010C');
       await executeHttpRequest<void>({
         method: 'POST',
         path: '/auth/password/reset',

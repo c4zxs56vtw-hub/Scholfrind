@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Link, useNavigate, useSearchParams } from 'react-router-dom';
+import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import {
   AlertCircle,
   ArrowLeft,
@@ -9,6 +9,7 @@ import {
   Eye,
   EyeOff,
   GraduationCap,
+  Info,
   KeyRound,
   Loader2,
   Lock,
@@ -19,6 +20,7 @@ import {
   UserPlus,
 } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
+import { UserAccount } from '../../types';
 import {
   evaluatePasswordStrength,
   PasswordStrengthReport,
@@ -153,13 +155,22 @@ export const PasswordStrengthIndicator: React.FC<{
 // 1. INTERFACE DE CONNEXION (/connexion)
 // ============================================================================
 export const LoginPage: React.FC = () => {
-  const { users, authenticateUser, switchDemoUser } = useApp();
+  const {
+    users,
+    apiConfig,
+    authSessionNotice,
+    clearAuthSessionNotice,
+    authenticateUser,
+    switchDemoUser,
+  } = useApp();
   const navigate = useNavigate();
+  const location = useLocation();
+  const isRealMode = apiConfig.mode === 'real';
 
-  const [email, setEmail] = useState('amina.ndongo@etudiant-demo.cm');
-  const [password, setPassword] = useState('Scholar2026!');
+  const [email, setEmail] = useState(isRealMode ? '' : 'amina.ndongo@etudiant-demo.cm');
+  const [password, setPassword] = useState(isRealMode ? '' : 'Scholar2026!');
   const [showPassword, setShowPassword] = useState(false);
-  const [rememberMe, setRememberMe] = useState(true);
+  const [rememberMe, setRememberMe] = useState(!isRealMode);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [fieldErrors, setFieldErrors] = useState<{ email?: string; password?: string }>(
@@ -177,7 +188,7 @@ export const LoginPage: React.FC = () => {
 
     if (!password) {
       errs.password = 'Veuillez saisir votre mot de passe.';
-    } else if (password.length < 4) {
+    } else if (!isRealMode && password.length < 4) {
       errs.password = 'Le mot de passe est trop court.';
     }
 
@@ -187,26 +198,45 @@ export const LoginPage: React.FC = () => {
 
   const handleLoginSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isSubmitting) return;
     setErrorMsg(null);
+    clearAuthSessionNotice();
     if (!validateFields()) return;
 
     setIsSubmitting(true);
     try {
       const res = await authenticateUser(email, password, rememberMe);
       if (!res.success || !res.user) {
+        if (res.fieldErrors) {
+          setFieldErrors((prev) => ({
+            ...prev,
+            email: res.fieldErrors?.email || prev.email,
+            password: res.fieldErrors?.password || prev.password,
+          }));
+        }
         setErrorMsg(
           res.error ||
             'Impossible de vous authentifier. Vérifiez vos identifiants.'
         );
-        setIsSubmitting(false);
         return;
       }
 
       // Redirection automatique basée exclusivement sur l'espace actif retourné
-      const destination = resolveDefaultWorkspacePathForRole(
-        res.user.activeWorkspace || res.user.role
-      );
-      navigate(destination);
+      const activeWorkspace = res.user.activeWorkspace || res.user.role;
+      const defaultDestination = resolveDefaultWorkspacePathForRole(activeWorkspace);
+      const requestedFrom = (location.state as { from?: string } | null)?.from;
+      const prefixByWorkspace: Record<string, string> = {
+        STUDENT: '/etudiant',
+        ORGANIZATION: '/organisme',
+        CURATOR: '/curateur',
+        ADMIN: '/admin',
+      };
+      const expectedPrefix = prefixByWorkspace[activeWorkspace] || '/etudiant';
+      const destination =
+        requestedFrom && requestedFrom.startsWith(expectedPrefix)
+          ? requestedFrom
+          : defaultDestination;
+      navigate(destination, { replace: true });
     } finally {
       setIsSubmitting(false);
     }
@@ -246,6 +276,20 @@ export const LoginPage: React.FC = () => {
               Saisissez vos identifiants. Votre espace de travail est déterminé automatiquement selon les permissions de votre compte.
             </p>
           </div>
+
+          {authSessionNotice && !errorMsg && (
+            <div
+              role="status"
+              data-testid="auth-session-notice"
+              className="mb-5 flex items-start gap-2.5 rounded-xl border border-[#DCE6F7] bg-[#EBF0FF]/70 p-3.5 text-xs text-[#203454]"
+            >
+              <Info className="h-4 w-4 shrink-0 mt-0.5 text-[#3457D5]" />
+              <div>
+                <p className="font-bold">Information de session</p>
+                <p className="mt-0.5 text-[#5A6E8C]">{authSessionNotice}</p>
+              </div>
+            </div>
+          )}
 
           {errorMsg && (
             <div
@@ -355,17 +399,19 @@ export const LoginPage: React.FC = () => {
               )}
             </div>
 
-            <div className="flex items-center justify-between pt-1">
-              <label className="inline-flex items-center gap-2.5 min-h-[44px] sm:min-h-0 cursor-pointer text-xs font-medium text-[#203454]">
-                <input
-                  type="checkbox"
-                  checked={rememberMe}
-                  onChange={(e) => setRememberMe(e.target.checked)}
-                  className="h-4 w-4 rounded border-[#C5D1E5] text-[#3457D5] focus:ring-[#3457D5]"
-                />
-                Se souvenir de moi sur cet appareil
-              </label>
-            </div>
+            {!isRealMode && (
+              <div className="flex items-center justify-between pt-1">
+                <label className="inline-flex items-center gap-2.5 min-h-[44px] sm:min-h-0 cursor-pointer text-xs font-medium text-[#203454]">
+                  <input
+                    type="checkbox"
+                    checked={rememberMe}
+                    onChange={(e) => setRememberMe(e.target.checked)}
+                    className="h-4 w-4 rounded border-[#C5D1E5] text-[#3457D5] focus:ring-[#3457D5]"
+                  />
+                  Se souvenir de moi sur cet appareil
+                </label>
+              </div>
+            )}
 
             <button
               type="submit"
@@ -422,6 +468,24 @@ export const LoginPage: React.FC = () => {
             </div>
           </div>
 
+          {isRealMode ? (
+            <div className="rounded-2xl border border-[#E2E8F4] bg-white p-4 sm:p-5 shadow-sm space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <h2 className="text-xs font-extrabold uppercase tracking-wider text-[#203454]">
+                  Sécurité de session active
+                </h2>
+                <span className="rounded bg-[#DDF5EB] px-2 py-0.5 text-[10px] font-bold text-[#14533C] shrink-0">
+                  API réelle
+                </span>
+              </div>
+              <p className="text-xs text-[#5A6E8C] leading-relaxed">
+                Votre jeton d’accès JWT RS256 est conservé exclusivement en mémoire (durée 15 min) et n’est jamais stocké dans le stockage local du navigateur.
+              </p>
+              <p className="text-[11px] text-[#5A6E8C] leading-relaxed">
+                Note transitoire (FE-010B) : un rechargement complet de la page (F5) nécessite une reconnexion tant que le renouvellement automatique de session (<code className="font-mono">SF-010D</code>) n’est pas activé.
+              </p>
+            </div>
+          ) : (
           <div className="rounded-2xl border border-[#E2E8F4] bg-white p-4 sm:p-5 shadow-sm">
             <div className="flex items-center justify-between gap-2 mb-2">
               <h2 className="text-xs font-extrabold uppercase tracking-wider text-[#203454]">
@@ -508,6 +572,7 @@ export const LoginPage: React.FC = () => {
               })}
             </div>
           </div>
+          )}
         </div>
       </div>
     </div>
@@ -518,8 +583,9 @@ export const LoginPage: React.FC = () => {
 // 2. INTERFACE D'INSCRIPTION PUBLIQUE UNIQUE (/inscription)
 // ============================================================================
 export const RegisterPage: React.FC = () => {
-  const { registerPublicStudentAccount, verifyCurrentStudentEmail } = useApp();
+  const { apiConfig, registerPublicStudentAccount, verifyCurrentStudentEmail } = useApp();
   const navigate = useNavigate();
+  const isRealMode = apiConfig.mode === 'real';
 
   const [lastName, setLastName] = useState('');
   const [firstName, setFirstName] = useState('');
@@ -532,9 +598,11 @@ export const RegisterPage: React.FC = () => {
 
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const [verificationStepEmail, setVerificationStepEmail] = useState<string | null>(
     null
   );
+  const [createdRealUser, setCreatedRealUser] = useState<UserAccount | null>(null);
   const [resendConfirmation, setResendConfirmation] = useState(false);
 
   const strengthReport = evaluatePasswordStrength(password);
@@ -545,7 +613,9 @@ export const RegisterPage: React.FC = () => {
 
   const handleRegisterSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isSubmitting) return;
     setErrorMsg(null);
+    setFieldErrors({});
 
     if (!lastName.trim() || !firstName.trim()) {
       setErrorMsg('Veuillez renseigner votre nom et votre prénom.');
@@ -588,11 +658,20 @@ export const RegisterPage: React.FC = () => {
       });
 
       if (!res.success) {
+        if (res.fieldErrors) {
+          setFieldErrors(res.fieldErrors);
+        }
         setErrorMsg(res.error || 'Impossible de finaliser l’inscription.');
         return;
       }
 
-      // Afficher l'écran de vérification de l'adresse email
+      if (isRealMode && res.user) {
+        // En mode API réel (SF-010B), aucun email SMTP n'est envoyé avant SF-010C.
+        setCreatedRealUser(res.user);
+        return;
+      }
+
+      // En mode démonstration (mock), afficher l'écran de vérification simulé
       setVerificationStepEmail(email.trim());
     } finally {
       setIsSubmitting(false);
@@ -607,6 +686,55 @@ export const RegisterPage: React.FC = () => {
         : '/etudiant/tableau-de-bord'
     );
   };
+
+  // Écran honnête après création réelle d'un compte étudiant (FE-010B — SF-010C non encore activé)
+  if (isRealMode && createdRealUser) {
+    const activeWorkspace = createdRealUser.activeWorkspace || createdRealUser.role;
+    const workspacePath = resolveDefaultWorkspacePathForRole(activeWorkspace);
+    return (
+      <div className="mx-auto max-w-2xl px-4 py-8 sm:py-10 sm:px-6">
+        <AuthBrandHeader />
+        <div
+          className="rounded-2xl border border-[#E2E8F4] bg-white p-5 sm:p-8 shadow-sm"
+          data-testid="real-registration-success-screen"
+        >
+          <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-[#DDF5EB] text-[#1F8A5C] mb-4">
+            <CheckCircle2 className="h-6 w-6" />
+          </div>
+          <span className="inline-flex items-center gap-1.5 rounded-md bg-[#DDF5EB] px-2.5 py-1 text-xs font-bold text-[#14533C]">
+            Compte créé et authentifié
+          </span>
+          <h1 className="mt-2.5 text-xl sm:text-2xl font-extrabold text-[#203454]">
+            Bienvenue sur SCHOLARFIND, {createdRealUser.fullName}
+          </h1>
+          <p className="mt-2 text-sm text-[#5A6E8C] leading-relaxed break-words">
+            Votre compte personnel (<span className="font-bold text-[#203454] break-all">{createdRealUser.email}</span>) a été enregistré par le backend avec le rôle{' '}
+            <span className="font-bold text-[#203454]">STUDENT</span> et votre profil académique privé par défaut.
+          </p>
+
+          <div className="mt-5 rounded-xl border border-[#DCE6F7] bg-[#F8FAFD] p-4 text-xs text-[#5A6E8C] space-y-1.5">
+            <p className="font-bold text-[#203454]">
+              Statut de vérification email : non vérifié (en attente de SF-010C)
+            </p>
+            <p>
+              Aucun email de vérification n’a été envoyé à ce stade : l’envoi SMTP et la validation par lien seront activés lors du déploiement du lot backend <code className="font-mono text-[#203454]">SF-010C</code>. Vous pouvez dès maintenant accéder à votre espace étudiant.
+            </p>
+          </div>
+
+          <div className="mt-6 flex flex-col sm:flex-row gap-3">
+            <button
+              type="button"
+              onClick={() => navigate(workspacePath, { replace: true })}
+              className="flex-1 min-h-[48px] inline-flex items-center justify-center gap-2 rounded-xl bg-[#3457D5] px-5 py-3 text-sm font-bold text-white shadow-sm hover:bg-[#2845B5] transition-colors cursor-pointer"
+            >
+              <span>Accéder à mon espace étudiant</span>
+              <ArrowRight className="h-4 w-4 shrink-0" />
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   // Écran de vérification de l'adresse email après inscription
   if (verificationStepEmail) {
@@ -774,6 +902,11 @@ export const RegisterPage: React.FC = () => {
                   className="w-full min-h-[44px] rounded-xl border border-[#E2E8F4] bg-[#F8FAFD] pl-10 pr-3.5 py-2.5 text-sm text-[#203454] focus:border-[#3457D5] focus:bg-white focus:outline-none"
                 />
               </div>
+              {fieldErrors.email && (
+                <p className="mt-1 text-xs font-medium text-[#C93B3B]">
+                  {fieldErrors.email}
+                </p>
+              )}
             </div>
 
             <div>
@@ -977,6 +1110,8 @@ export const RegisterPage: React.FC = () => {
 export const ForgotPasswordPage: React.FC<{
   initialStep?: 'REQUEST' | 'RESET';
 }> = ({ initialStep = 'REQUEST' }) => {
+  const { apiConfig } = useApp();
+  const isRealMode = apiConfig.mode === 'real';
   const [searchParams] = useSearchParams();
   const hasTokenInUrl = Boolean(searchParams.get('token'));
 
@@ -992,6 +1127,46 @@ export const ForgotPasswordPage: React.FC<{
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   const strengthReport = evaluatePasswordStrength(newPassword);
+
+  if (isRealMode) {
+    return (
+      <div className="mx-auto max-w-xl px-4 py-8 sm:py-10 sm:px-6">
+        <AuthBrandHeader />
+        <div
+          data-testid="password-reset-unavailable-real"
+          className="rounded-2xl border border-[#E2E8F4] bg-white p-5 sm:p-8 shadow-sm space-y-4"
+        >
+          <span className="inline-flex items-center gap-1.5 rounded-md bg-[#EBF0FF] px-2.5 py-1 text-xs font-bold text-[#3457D5]">
+            <Info className="h-3.5 w-3.5" /> Fonctionnalité en attente de SF-010C
+          </span>
+          <h1 className="text-xl sm:text-2xl font-extrabold text-[#203454]">
+            Récupération du mot de passe bientôt activée
+          </h1>
+          <p className="text-sm text-[#5A6E8C] leading-relaxed">
+            L’envoi d’emails de réinitialisation (<code className="font-mono text-xs text-[#203454]">POST /api/v1/auth/password/forgot</code>) et la définition d’un nouveau mot de passe par jeton (<code className="font-mono text-xs text-[#203454]">POST /api/v1/auth/password/reset</code>) seront activés avec le lot backend <strong className="text-[#203454]">SF-010C</strong>.
+          </p>
+          <p className="text-xs text-[#5A6E8C]">
+            En mode API réel, aucun email fictif n’est simulé. Contactez un administrateur si vous avez besoin d’assistance sur votre compte.
+          </p>
+          <div className="pt-2 flex flex-col sm:flex-row gap-2.5">
+            <Link
+              to="/connexion"
+              className="flex-1 min-h-[44px] inline-flex items-center justify-center gap-2 rounded-xl bg-[#3457D5] px-4 py-2.5 text-xs font-bold text-white hover:bg-[#2845B5] transition-colors"
+            >
+              <ArrowLeft className="h-3.5 w-3.5" />
+              <span>Retour à la connexion</span>
+            </Link>
+            <Link
+              to="/inscription"
+              className="min-h-[44px] inline-flex items-center justify-center rounded-xl border border-[#E2E8F4] bg-white px-4 py-2.5 text-xs font-bold text-[#203454] hover:border-[#3457D5] hover:text-[#3457D5] transition-colors"
+            >
+              Créer un compte étudiant
+            </Link>
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   const handleRequestSubmit = async (e: React.FormEvent) => {
     e.preventDefault();

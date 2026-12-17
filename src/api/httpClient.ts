@@ -1,8 +1,9 @@
 import { getApiRuntimeConfig } from './apiConfig';
 import { ApiErrorDto } from './openapi.types';
+import { clearAccessToken, getAccessToken } from './tokenStore';
 
 /**
- * Erreur typée conforme au schéma `ApiError` du contrat OpenAPI 1.1.
+ * Erreur typée conforme au schéma `ApiError` du contrat OpenAPI v1.2.0.
  */
 export class ScholarFindApiError extends Error {
   public readonly status: number;
@@ -10,8 +11,20 @@ export class ScholarFindApiError extends Error {
   public readonly traceId?: string;
   public readonly path: string;
   public readonly validationErrors: { field: string; reason: string }[];
+  public readonly retryAfterSeconds?: number;
+  public readonly isNetworkError: boolean;
+  public readonly isTimeout: boolean;
 
-  constructor(dto: Partial<ApiErrorDto> & { message: string; status: number; path: string }) {
+  constructor(
+    dto: Partial<ApiErrorDto> & {
+      message: string;
+      status: number;
+      path: string;
+      retryAfterSeconds?: number;
+      isNetworkError?: boolean;
+      isTimeout?: boolean;
+    }
+  ) {
     super(dto.message);
     this.name = 'ScholarFindApiError';
     this.status = dto.status;
@@ -19,6 +32,9 @@ export class ScholarFindApiError extends Error {
     this.traceId = dto.traceId;
     this.path = dto.path;
     this.validationErrors = dto.validationErrors || [];
+    this.retryAfterSeconds = dto.retryAfterSeconds;
+    this.isNetworkError = Boolean(dto.isNetworkError);
+    this.isTimeout = Boolean(dto.isTimeout);
   }
 }
 
@@ -30,12 +46,55 @@ export interface HttpRequestOptions {
   bodyType?: 'json' | 'multipart';
   responseType?: 'json' | 'blob' | 'void';
   headers?: Record<string, string>;
+  /** Ne pas injecter Authorization: Bearer (ex: /auth/login, /auth/register/student) */
+  skipAuthHeader?: boolean;
+  /** Ne pas déclencher le callback global de session expirée sur 401 */
+  skipUnauthorizedHandler?: boolean;
+  /** Délai d'attente maximal en millisecondes (défaut 15000 ms) */
+  timeoutMs?: number;
 }
 
 export interface HttpBinaryResponse {
   blob: Blob;
   contentType: string;
   fileName: string | null;
+}
+
+type UnauthorizedHandler = (error: ScholarFindApiError) => void;
+const unauthorizedHandlers = new Set<UnauthorizedHandler>();
+
+export function registerUnauthorizedHandler(handler: UnauthorizedHandler): () => void {
+  unauthorizedHandlers.add(handler);
+  return () => {
+    unauthorizedHandlers.delete(handler);
+  };
+}
+
+function notifyUnauthorized(error: ScholarFindApiError): void {
+  clearAccessToken();
+  for (const handler of unauthorizedHandlers) {
+    try {
+      handler(error);
+    } catch {
+      // Isoler les erreurs des abonnés UI
+    }
+  }
+}
+
+export function parseRetryAfterHeader(header: string | null): number | undefined {
+  if (!header) return undefined;
+  const trimmed = header.trim();
+  if (!trimmed) return undefined;
+  if (/^\d+$/.test(trimmed)) {
+    const parsed = Number.parseInt(trimmed, 10);
+    return Number.isFinite(parsed) && parsed >= 0 ? parsed : undefined;
+  }
+  const dateMs = Date.parse(trimmed);
+  if (Number.isFinite(dateMs)) {
+    const diffSec = Math.ceil((dateMs - Date.now()) / 1000);
+    return diffSec > 0 ? diffSec : 0;
+  }
+  return undefined;
 }
 
 export function parseContentDispositionFileName(header: string | null): string | null {
@@ -53,13 +112,17 @@ export function parseContentDispositionFileName(header: string | null): string |
 }
 
 /**
- * Client HTTP isolé pour le futur backend Java Spring Boot.
+ * Client HTTP centralisé pour le backend Java Spring Boot (FE-010B).
  *
- * GARDE-FOU :
- * - Refuse d'exécuter un appel réseau si le mode courant est 'mock'.
- * - Ne simule jamais un faux succès réseau.
+ * GARDE-FOUS :
+ * - Refuse tout appel réseau si le mode courant est 'mock'.
+ * - Lit le JWT exclusivement depuis `tokenStore` en mémoire (jamais `localStorage`).
+ * - Envoie `credentials: 'include'` pour les cookies sécurisés `sf_refresh` / `XSRF-TOKEN`.
+ * - Ne bascule jamais silencieusement vers les mocks en cas d'erreur.
  */
-export async function executeHttpRequest<TResponse>(options: HttpRequestOptions): Promise<TResponse> {
+export async function executeHttpRequest<TResponse>(
+  options: HttpRequestOptions
+): Promise<TResponse> {
   const config = getApiRuntimeConfig();
 
   if (config.mode !== 'real') {
@@ -68,13 +131,17 @@ export async function executeHttpRequest<TResponse>(options: HttpRequestOptions)
       path: options.path,
       code: 'MOCK_MODE_ACTIVE',
       message:
-        'Le frontend est actuellement en mode démonstration (mock). Activez le mode API réel lors de FE-010B uniquement lorsque le serveur Spring Boot est démarré.',
+        'Le frontend est actuellement en mode démonstration (mock). Configurez VITE_API_MODE=real lorsque le serveur Spring Boot est démarré.',
     });
   }
 
   const baseUrl = config.baseUrl.replace(/\/+$/, '');
   const cleanPath = options.path.startsWith('/') ? options.path : `/${options.path}`;
-  const url = new URL(`${baseUrl}${cleanPath}`, typeof window !== 'undefined' ? window.location.origin : 'http://localhost');
+  const origin =
+    typeof window !== 'undefined' && window.location?.origin
+      ? window.location.origin
+      : 'http://localhost:3000';
+  const url = new URL(`${baseUrl}${cleanPath}`, origin);
 
   if (options.query) {
     Object.entries(options.query).forEach(([key, value]) => {
@@ -89,7 +156,10 @@ export async function executeHttpRequest<TResponse>(options: HttpRequestOptions)
     (typeof FormData !== 'undefined' && options.body instanceof FormData);
 
   const headers: Record<string, string> = {
-    Accept: options.responseType === 'blob' ? 'application/octet-stream, application/json' : 'application/json',
+    Accept:
+      options.responseType === 'blob'
+        ? 'application/octet-stream, application/json'
+        : 'application/json',
     ...options.headers,
   };
 
@@ -97,8 +167,11 @@ export async function executeHttpRequest<TResponse>(options: HttpRequestOptions)
     headers['Content-Type'] = 'application/json';
   }
 
-  if (config.accessToken) {
-    headers['Authorization'] = `Bearer ${config.accessToken}`;
+  if (!options.skipAuthHeader) {
+    const inMemoryToken = getAccessToken();
+    if (inMemoryToken) {
+      headers['Authorization'] = `Bearer ${inMemoryToken}`;
+    }
   }
 
   const requestBody: BodyInit | undefined =
@@ -108,6 +181,13 @@ export async function executeHttpRequest<TResponse>(options: HttpRequestOptions)
       ? (options.body as FormData)
       : JSON.stringify(options.body);
 
+  const timeoutMs = options.timeoutMs ?? 15_000;
+  const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+  const timerId =
+    controller && timeoutMs > 0
+      ? setTimeout(() => controller.abort(), timeoutMs)
+      : null;
+
   let response: Response;
   try {
     response = await fetch(url.toString(), {
@@ -115,20 +195,32 @@ export async function executeHttpRequest<TResponse>(options: HttpRequestOptions)
       headers,
       body: requestBody,
       credentials: 'include',
+      signal: controller?.signal,
     });
-  } catch {
+  } catch (err: unknown) {
+    const isAbort =
+      typeof err === 'object' &&
+      err !== null &&
+      'name' in err &&
+      (err as { name?: string }).name === 'AbortError';
     throw new ScholarFindApiError({
-      status: 503,
+      status: isAbort ? 504 : 503,
       path: cleanPath,
-      code: 'BACKEND_UNREACHABLE',
-      message: `Impossible de joindre le backend Java Spring Boot (${baseUrl}). Vérifiez que le serveur est démarré ou repassez en mode démonstration (mock).`,
+      code: isAbort ? 'REQUEST_TIMEOUT' : 'BACKEND_UNREACHABLE',
+      isNetworkError: !isAbort,
+      isTimeout: isAbort,
+      message: isAbort
+        ? `Le serveur backend (${baseUrl}) n'a pas répondu dans le délai imparti.`
+        : `Impossible de joindre le backend Java Spring Boot (${baseUrl}). Vérifiez que le serveur est démarré.`,
     });
+  } finally {
+    if (timerId !== null) {
+      clearTimeout(timerId);
+    }
   }
 
   if (response.status === 204 || options.responseType === 'void') {
-    if (!response.ok) {
-      // Handle non-2xx even on void responses if body exists
-    } else {
+    if (response.ok) {
       return undefined as unknown as TResponse;
     }
   }
@@ -137,8 +229,11 @@ export async function executeHttpRequest<TResponse>(options: HttpRequestOptions)
     const blob = await response.blob();
     const binaryResult: HttpBinaryResponse = {
       blob,
-      contentType: response.headers.get('Content-Type') || blob.type || 'application/octet-stream',
-      fileName: parseContentDispositionFileName(response.headers.get('Content-Disposition')),
+      contentType:
+        response.headers.get('Content-Type') || blob.type || 'application/octet-stream',
+      fileName: parseContentDispositionFileName(
+        response.headers.get('Content-Disposition')
+      ),
     };
     return binaryResult as unknown as TResponse;
   }
@@ -155,16 +250,28 @@ export async function executeHttpRequest<TResponse>(options: HttpRequestOptions)
 
   if (!response.ok) {
     const errDto = (parsed || {}) as Partial<ApiErrorDto>;
-    throw new ScholarFindApiError({
+    const retryAfterSeconds = parseRetryAfterHeader(response.headers.get('Retry-After'));
+    const apiError = new ScholarFindApiError({
       status: response.status,
       path: errDto.path || cleanPath,
       code: errDto.code || errDto.error || `HTTP_${response.status}`,
       traceId: errDto.traceId,
       validationErrors: errDto.validationErrors,
+      retryAfterSeconds,
       message:
         errDto.message ||
         `Erreur HTTP ${response.status} lors de l'appel à ${cleanPath}.`,
     });
+
+    if (
+      response.status === 401 &&
+      !options.skipUnauthorizedHandler &&
+      !options.skipAuthHeader
+    ) {
+      notifyUnauthorized(apiError);
+    }
+
+    throw apiError;
   }
 
   return parsed as TResponse;

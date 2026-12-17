@@ -134,3 +134,24 @@ npm run build
 - **Prérequis backend pour `FE-010B` :** rapport **GREEN** du lot `SF-010B`, confirmation du port local Spring Boot (ex. `28080`), configuration CORS/proxy même origine, nom exact du header CSRF (`XSRF-TOKEN`) et format effectif de `ApiError` / `AuthResponse`.
 - **Reportés à `FE-010B` :** connexion réelle de `POST /api/v1/auth/register/student`, `POST /api/v1/auth/login` et `GET /api/v1/auth/me`, migration du stockage de `accessToken` de `localStorage` vers la mémoire JS, configuration `VITE_API_MODE` / `VITE_API_BASE_URL` + proxy Vite, protection CSRF (`XSRF-TOKEN`), guards de routes (`ProtectedRoute` / `RoleGuard`), redirection dynamique vers `activeWorkspace`, stratégie temporaire de rechargement (F5) avant `SF-010D`, et masquage des menus/comptes démo en mode API réel.
 - **Reportés aux lots ultérieurs :** `FE-010C` (vérification email & reset mot de passe), `FE-010D` (refresh `sf_refresh`, déconnexion serveur, bascule `/auth/workspace/switch`), `FE-015` (partenariats & membres organismes) et `FE-020` (profil académique complet).
+
+
+---
+
+## Étape 7 : FE-010B — Intégration réelle de l'authentification (SF-010B `bbf02ef`)
+
+- **Branche dédiée :** `feat/fe-010b-auth-integration` (créée depuis `develop` `ef4665a`).
+- **Références backend vérifiées (`bbf02ef`) :** `contracts/openapi/scholarfind-api.yaml` (`v1.2.0`, parité SHA-256 LF 100 %) et `docs/frontend-auth-integration-sf-010b.md`.
+- **Endpoints réellement connectés en mode `VITE_API_MODE=real` :**
+  - `POST /api/v1/auth/register/student` (`201 Created`, rôle exclusif `STUDENT`, `termsAccepted=true`, `privacyNoticeAcknowledged=true`, profil privé par défaut).
+  - `POST /api/v1/auth/login` (`200 OK`, connexion unifiée sans choix de rôle préalable).
+  - `GET /api/v1/auth/me` (`200 OK`, hydratation autoritaire de `UserAccount` depuis PostgreSQL).
+- **Sécurité & sessions :**
+  - Access token JWT RS256 (900 s, tolérance `Duration.ZERO`) stocké **exclusivement en mémoire** dans `src/api/tokenStore.ts` (aucun JWT dans `localStorage` ni `sessionStorage`).
+  - `credentials: 'include'` pour les cookies backend `sf_refresh` (`HttpOnly`, `SameSite=Lax`, `Path=/api/v1/auth`) et `XSRF-TOKEN`.
+  - Proxy Vite same-origin `/api/v1` → `VITE_DEV_PROXY_TARGET` (`http://localhost:8080` par défaut, ou `http://localhost:28080` sur Windows). Utiliser `http://localhost:3000` (liste blanche CORS/Origin backend ; ne pas utiliser `http://127.0.0.1:3000`).
+  - Gestion homogène des erreurs HTTP `400`, `401`, `403`, `409`, `415`, `429` (lecture `Retry-After`), `500` et réseau/timeout dans `src/api/errorMessages.ts` sans aucune bascule silencieuse vers les mocks.
+  - Protection des routes privées via `src/components/auth/ProtectedRoute.tsx` (`grantedRoles`, `availableWorkspaces`, `activeWorkspace`).
+- **Restrictions explicites maintenues (aucun appel réseau ni succès fictif en mode `real`) :**
+  - `SF-010C` : vérification email, renvoi d'email, mot de passe oublié et réinitialisation bloqués (`FEATURE_NOT_AVAILABLE_YET`) ; aucune fausse affirmation « email envoyé ».
+  - `SF-010D` : `POST /auth/refresh`, `POST /auth/logout` et `POST /auth/workspace/switch` bloqués. La déconnexion en FE-010B est une **déconnexion locale** (purge mémoire) clairement distinguée de la révocation serveur. **Perte de session attendue au rechargement complet (F5)** tant que `SF-010D` n'est pas déployé.

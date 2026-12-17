@@ -53,11 +53,16 @@ import {
   saveApiRuntimeConfig,
 } from '../api/apiConfig';
 import {
+  adaptApiUserAccountToUi,
   buildPseudonymizedCandidateToken,
   computeMissingPublicationFields,
   computeStudentProfileCompletion,
   inferPublicationStatus,
 } from '../api/adapters/openapiAdapters';
+import { formatApiErrorForUser } from '../api/errorMessages';
+import { registerUnauthorizedHandler } from '../api/httpClient';
+import { authApiService } from '../api/services/scholarfindServices';
+import { clearAccessToken, setAccessToken } from '../api/tokenStore';
 import {
   adaptPartnerUiTypeToOpenApi,
   canSubmitPartnerOrganizationRequest,
@@ -254,17 +259,32 @@ interface AppContextValue extends PersistedState {
   logoutUser: () => void;
   resetDemoData: () => void;
 
-  // Configuration d'intégration API (OpenAPI 1.1 : 'mock' par défaut vs 'real')
+  // Configuration d'intégration API (OpenAPI 1.2.0 : 'mock' par défaut vs 'real')
   apiConfig: ApiRuntimeConfig;
   setApiMode: (mode: ApiIntegrationMode, baseUrl?: string) => void;
   fallbackToMockMode: () => void;
+  realAccount: UserAccount | null;
+  authSessionNotice: string | null;
+  clearAuthSessionNotice: () => void;
+  refreshCurrentUserFromApi: () => Promise<{
+    success: boolean;
+    user?: UserAccount;
+    error?: string;
+  }>;
 
   // Authentification professionnelle, Inscription publique unique (STUDENT) & Basculement d'espace
   authenticateUser: (
     email: string,
     password: string,
     rememberMe?: boolean
-  ) => Promise<{ success: boolean; user?: UserAccount; error?: string }>;
+  ) => Promise<{
+    success: boolean;
+    user?: UserAccount;
+    error?: string;
+    fieldErrors?: Record<string, string>;
+    retryAfterSeconds?: number;
+    status?: number;
+  }>;
   registerPublicStudentAccount: (payload: {
     firstName: string;
     lastName: string;
@@ -279,6 +299,9 @@ interface AppContextValue extends PersistedState {
     user?: UserAccount;
     requiresEmailVerification: boolean;
     error?: string;
+    fieldErrors?: Record<string, string>;
+    retryAfterSeconds?: number;
+    status?: number;
   }>;
   verifyCurrentStudentEmail: () => void;
   switchAuthorizedWorkspace: (
@@ -551,10 +574,50 @@ const getInitialState = (): PersistedState => {
 
 const AppContext = createContext<AppContextValue | undefined>(undefined);
 
+function buildRealStudentProfileFromAccount(account: UserAccount): StudentProfile {
+  const parts = account.fullName.trim().split(/\s+/).filter(Boolean);
+  const firstName = parts[0] || account.fullName.trim() || 'Étudiant';
+  const lastName = parts.slice(1).join(' ');
+  const profile: StudentProfile = {
+    id: account.studentProfileId || account.id,
+    userId: account.id,
+    firstName,
+    lastName,
+    email: account.email,
+    isMinor: false,
+    nationality: '',
+    residenceCountry: '',
+    city: '',
+    highestDiplomaObtained: '',
+    highestDiplomaName: '',
+    currentStudyLevel: '',
+    targetStudyLevel: '',
+    studyDomain: '',
+    currentInstitution: '',
+    academicYear: '',
+    averageGrade: null,
+    gradingScale: 'SUR_20',
+    normalizedGradeOut20: null,
+    languages: [],
+    preferredDestinationCountries: [],
+    preferredFundingTypes: [],
+    institutionalVisibilityEnabled: false,
+    allowAcademicScoreSharing: false,
+    savedScholarshipIds: [],
+    updatedAt: (account.createdAt || new Date().toISOString()).slice(0, 10),
+    academicRecords: [],
+  };
+  profile.profileCompletion = computeStudentProfileCompletion(profile);
+  return profile;
+}
+
 export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [state, setState] = useState<PersistedState>(getInitialState);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const [apiConfig, setApiConfigState] = useState<ApiRuntimeConfig>(getApiRuntimeConfig);
+  // État d'authentification réel (strictement en mémoire, jamais persisté dans localStorage)
+  const [realAccount, setRealAccount] = useState<UserAccount | null>(null);
+  const [authSessionNotice, setAuthSessionNotice] = useState<string | null>(null);
 
   useEffect(() => {
     try {
@@ -571,7 +634,26 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }, 4200);
   };
 
+  useEffect(() => {
+    if (apiConfig.mode !== 'real') return;
+    return registerUnauthorizedHandler(() => {
+      clearAccessToken();
+      setRealAccount(null);
+      const notice =
+        'Votre session a expiré ou a été révoquée côté serveur. Veuillez vous reconnecter.';
+      setAuthSessionNotice(notice);
+      showToast(notice);
+    });
+  }, [apiConfig.mode]);
+
+  const clearAuthSessionNotice = () => {
+    setAuthSessionNotice(null);
+  };
+
   const setApiMode = (mode: ApiIntegrationMode, baseUrl?: string) => {
+    clearAccessToken();
+    setRealAccount(null);
+    setAuthSessionNotice(null);
     const updated = saveApiRuntimeConfig({
       mode,
       baseUrl: baseUrl ?? apiConfig.baseUrl,
@@ -580,32 +662,43 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     showToast(
       mode === 'mock'
         ? 'Mode Démonstration (Mock) actif : données locales utilisées.'
-        : `Mode API Réel activé (${updated.baseUrl}). Attention : le serveur Spring Boot doit être démarré.`
+        : `Mode API Réel activé (${updated.baseUrl}). Connectez-vous avec un compte backend.`
     );
   };
 
   const fallbackToMockMode = () => {
+    clearAccessToken();
+    setRealAccount(null);
+    setAuthSessionNotice(null);
     const updated = resetToMockMode();
     setApiConfigState(updated);
     showToast('Retour au mode Démonstration (Mock) effectué.');
   };
 
-  const currentUser = useMemo(
-    () => state.users.find((u) => u.id === state.currentUserId) || state.users[0],
-    [state.users, state.currentUserId]
-  );
+  const isAuthenticated =
+    apiConfig.mode === 'real' ? Boolean(realAccount) : state.isAuthenticated ?? true;
 
-  const currentStudent = useMemo(
-    () =>
+  const currentUser = useMemo(() => {
+    if (apiConfig.mode === 'real' && realAccount) {
+      return realAccount;
+    }
+    return state.users.find((u) => u.id === state.currentUserId) || state.users[0];
+  }, [apiConfig.mode, realAccount, state.users, state.currentUserId]);
+
+  const currentStudent = useMemo(() => {
+    if (apiConfig.mode === 'real' && realAccount) {
+      return buildRealStudentProfileFromAccount(realAccount);
+    }
+    return (
       state.students.find(
         (s) =>
           s.id === currentUser.studentProfileId ||
           s.id === currentUser.linkedStudentId ||
           s.id === currentUser.linkedEntityId ||
           s.userId === currentUser.id
-      ) || state.students[0],
-    [state.students, currentUser]
-  );
+      ) || state.students[0]
+    );
+  }, [apiConfig.mode, realAccount, state.students, currentUser]);
 
   const currentOrganization = useMemo(
     () =>
@@ -661,6 +754,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   const switchDemoUser = (userId: string) => {
+    if (apiConfig.mode === 'real') return;
     const target = state.users.find((u) => u.id === userId);
     if (!target) return;
     setState((prev) => ({ ...prev, currentUserId: userId, isAuthenticated: true }));
@@ -668,6 +762,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   const switchDemoRole = (role: UserRole) => {
+    if (apiConfig.mode === 'real') return;
     const target = state.users.find((u) => u.role === role);
     if (target) {
       switchDemoUser(target.id);
@@ -675,8 +770,36 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   const logoutUser = () => {
+    if (apiConfig.mode === 'real') {
+      // FE-010B : déconnexion locale explicite (aucun appel POST /auth/logout avant SF-010D)
+      clearAccessToken();
+      setRealAccount(null);
+      const localLogoutMsg =
+        'Déconnexion locale effectuée sur cet onglet (la révocation serveur de la session sera activée avec SF-010D).';
+      setAuthSessionNotice(localLogoutMsg);
+      showToast(localLogoutMsg);
+      return;
+    }
     setState((prev) => ({ ...prev, isAuthenticated: false }));
     showToast('Vous êtes déconnecté. Navigation en mode visiteur.');
+  };
+
+  const refreshCurrentUserFromApi: AppContextValue['refreshCurrentUserFromApi'] = async () => {
+    if (apiConfig.mode !== 'real') {
+      return { success: true, user: currentUser };
+    }
+    try {
+      const meDto = await authApiService.getCurrentUser();
+      if (!meDto) {
+        return { success: false, error: 'Impossible de charger votre compte.' };
+      }
+      const adapted = adaptApiUserAccountToUi(meDto);
+      setRealAccount(adapted);
+      return { success: true, user: adapted };
+    } catch (err) {
+      const formatted = formatApiErrorForUser(err);
+      return { success: false, error: formatted.message };
+    }
   };
 
   const resetDemoData = () => {
@@ -722,6 +845,45 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         success: false,
         error: 'Veuillez renseigner votre adresse email et votre mot de passe.',
       };
+    }
+
+    // MODE API RÉEL (FE-010B : POST /api/v1/auth/login + GET /api/v1/auth/me)
+    // Aucune bascule silencieuse vers les mocks en cas d'erreur.
+    if (apiConfig.mode === 'real') {
+      try {
+        const authRes = await authApiService.loginUser({
+          email: normalizedEmail,
+          password,
+        });
+        if (!authRes?.accessToken) {
+          clearAccessToken();
+          return {
+            success: false,
+            error: 'Réponse d’authentification incomplète reçue du serveur.',
+          };
+        }
+        setAccessToken(authRes.accessToken, authRes.expiresIn);
+        const meDto = await authApiService.getCurrentUser();
+        const authoritativeUser = adaptApiUserAccountToUi(meDto || authRes.user);
+        setRealAccount(authoritativeUser);
+        setAuthSessionNotice(null);
+        showToast(`Bienvenue, ${authoritativeUser.fullName}.`);
+        return {
+          success: true,
+          user: authoritativeUser,
+        };
+      } catch (err) {
+        clearAccessToken();
+        setRealAccount(null);
+        const formatted = formatApiErrorForUser(err);
+        return {
+          success: false,
+          error: formatted.message,
+          fieldErrors: formatted.fieldErrors,
+          retryAfterSeconds: formatted.retryAfterSeconds,
+          status: formatted.status,
+        };
+      }
     }
 
     const matchedUser = state.users.find(
@@ -799,6 +961,54 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         error:
           'Vous devez accepter les conditions d’utilisation et reconnaître la notice de confidentialité.',
       };
+    }
+
+    // MODE API RÉEL (FE-010B : POST /api/v1/auth/register/student + GET /api/v1/auth/me)
+    // Aucune bascule silencieuse vers les mocks ni fausse confirmation d'envoi d'email.
+    if (apiConfig.mode === 'real') {
+      try {
+        const authRes = await authApiService.registerPublicStudent({
+          firstName: payload.firstName,
+          lastName: payload.lastName,
+          email: cleanEmail,
+          password: payload.password,
+          termsAccepted: true,
+          privacyNoticeAcknowledged: true,
+          nationality: payload.nationality,
+          residenceCountry: payload.residenceCountry,
+        });
+        if (!authRes?.accessToken) {
+          clearAccessToken();
+          return {
+            success: false,
+            requiresEmailVerification: false,
+            error: 'Réponse d’inscription incomplète reçue du serveur.',
+          };
+        }
+        setAccessToken(authRes.accessToken, authRes.expiresIn);
+        const meDto = await authApiService.getCurrentUser();
+        const authoritativeUser = adaptApiUserAccountToUi(meDto || authRes.user);
+        setRealAccount(authoritativeUser);
+        setAuthSessionNotice(null);
+        showToast(`Compte étudiant créé avec succès. Bienvenue, ${authoritativeUser.fullName}.`);
+        return {
+          success: true,
+          user: authoritativeUser,
+          requiresEmailVerification: !authoritativeUser.emailVerified,
+        };
+      } catch (err) {
+        clearAccessToken();
+        setRealAccount(null);
+        const formatted = formatApiErrorForUser(err);
+        return {
+          success: false,
+          requiresEmailVerification: false,
+          error: formatted.message,
+          fieldErrors: formatted.fieldErrors,
+          retryAfterSeconds: formatted.retryAfterSeconds,
+          status: formatted.status,
+        };
+      }
     }
 
     const emailAlreadyExists = state.users.some(
@@ -885,6 +1095,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   const verifyCurrentStudentEmail = () => {
+    if (apiConfig.mode === 'real') {
+      showToast(
+        'La vérification d’adresse email par SMTP n’est pas encore activée côté backend (prévue dans le lot SF-010C).'
+      );
+      return;
+    }
     const verifiedAt = new Date().toISOString();
     setState((prev) => {
       const target = prev.users.find((u) => u.id === prev.currentUserId);
@@ -925,6 +1141,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     targetRole: UserRole,
     organizationId?: string
   ): boolean => {
+    if (apiConfig.mode === 'real') {
+      showToast(
+        'Le basculement d’espace côté serveur sera activé dans le lot SF-010D (POST /api/v1/auth/workspace/switch).'
+      );
+      return false;
+    }
     const validation = validateWorkspaceSwitch({
       grantedRoles: currentUser.grantedRoles || [currentUser.role],
       availableWorkspaces: currentUser.availableWorkspaces,
@@ -2579,7 +2801,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     <AppContext.Provider
       value={{
         ...state,
-        isAuthenticated: state.isAuthenticated ?? true,
+        isAuthenticated,
         currentUser,
         currentStudent,
         currentOrganization,
@@ -2592,6 +2814,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         apiConfig,
         setApiMode,
         fallbackToMockMode,
+        realAccount,
+        authSessionNotice,
+        clearAuthSessionNotice,
+        refreshCurrentUserFromApi,
         authenticateUser,
         registerPublicStudentAccount,
         verifyCurrentStudentEmail,

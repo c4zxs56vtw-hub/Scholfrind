@@ -8,6 +8,7 @@ import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
 import { AppProvider } from './context/AppContext';
 import { PublicLayout } from './components/layout/PublicLayout';
 import { WorkspaceLayout } from './components/layout/WorkspaceLayout';
+import { ProtectedRoute } from './components/auth/ProtectedRoute';
 import {
   HomePage,
   HowItWorksPage,
@@ -92,7 +93,8 @@ export default function App() {
           </Route>
 
           {/* 2. ESPACE ÉTUDIANT */}
-          <Route element={<WorkspaceLayout workspaceRole="STUDENT" />}>
+          <Route element={<ProtectedRoute requiredWorkspace="STUDENT" />}>
+            <Route element={<WorkspaceLayout workspaceRole="STUDENT" />}>
             <Route
               path="/etudiant"
               element={<Navigate to="/etudiant/tableau-de-bord" replace />}
@@ -138,10 +140,12 @@ export default function App() {
               path="/etudiant/devenir-partenaire"
               element={<PartnerOrganizationRequestPage />}
             />
+            </Route>
           </Route>
 
           {/* 3. ESPACE ORGANISME FINANCEUR */}
-          <Route element={<WorkspaceLayout workspaceRole="ORGANIZATION" />}>
+          <Route element={<ProtectedRoute requiredWorkspace="ORGANIZATION" />}>
+            <Route element={<WorkspaceLayout workspaceRole="ORGANIZATION" />}>
             <Route
               path="/organisme"
               element={<Navigate to="/organisme/tableau-de-bord" replace />}
@@ -190,10 +194,12 @@ export default function App() {
               path="/organisme/abonnement"
               element={<OrganizationBillingPage />}
             />
+            </Route>
           </Route>
 
           {/* 4. ESPACE CURATEUR ACADÉMIQUE */}
-          <Route element={<WorkspaceLayout workspaceRole="CURATOR" />}>
+          <Route element={<ProtectedRoute requiredWorkspace="CURATOR" />}>
+            <Route element={<WorkspaceLayout workspaceRole="CURATOR" />}>
             <Route
               path="/curateur"
               element={<Navigate to="/curateur/tableau-de-bord" replace />}
@@ -218,10 +224,12 @@ export default function App() {
               path="/curateur/historique"
               element={<CuratorHistoryPage />}
             />
+            </Route>
           </Route>
 
           {/* 5. ESPACE ADMINISTRATEUR */}
-          <Route element={<WorkspaceLayout workspaceRole="ADMIN" />}>
+          <Route element={<ProtectedRoute requiredWorkspace="ADMIN" />}>
+            <Route element={<WorkspaceLayout workspaceRole="ADMIN" />}>
             <Route
               path="/admin"
               element={<Navigate to="/admin/tableau-de-bord" replace />}
@@ -266,6 +274,7 @@ export default function App() {
               path="/admin/parametres"
               element={<AdminSettingsPage />}
             />
+            </Route>
           </Route>
 
           {/* Redirection par défaut */}

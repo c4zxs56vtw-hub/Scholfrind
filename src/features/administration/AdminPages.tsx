@@ -2344,17 +2344,15 @@ export const AdminSettingsPage: React.FC = () => {
                 <Button
                   variant="secondary"
                   size="sm"
-                  disabled
-                  title="Activation réservée au lot FE-010B après validation GREEN de SF-010B"
                   onClick={() => setApiMode('real')}
                 >
-                  Mode API réel verrouillé (réservé FE-010B)
+                  Activer le mode API réel (SF-010B)
                 </Button>
               )}
             </div>
           </div>
           <p className="text-[11px] text-[#69768C]">
-            Phase actuelle : <strong>FE-005 (Synchronisation contractuelle)</strong>. L’activation du mode API réel est volontairement verrouillée jusqu’à l’intégration de <strong>FE-010B</strong>.
+            Phase actuelle : <strong>FE-010B (Authentification réelle)</strong>. Endpoints connectés en mode réel : <code className="font-mono">POST /api/v1/auth/register/student</code>, <code className="font-mono">POST /api/v1/auth/login</code> et <code className="font-mono">GET /api/v1/auth/me</code>. Les lots <code className="font-mono">SF-010C</code> (vérification email / mot de passe) et <code className="font-mono">SF-010D</code> (refresh / logout serveur / switch d’espace) restent bloqués jusqu’à leur livraison backend.
           </p>
         </div>
       </Panel>
