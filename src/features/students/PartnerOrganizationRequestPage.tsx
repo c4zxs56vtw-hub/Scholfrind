@@ -495,7 +495,7 @@ export const PartnerOrganizationRequestPage: React.FC = () => {
                 Vérification de votre adresse email requise avant la soumission finale
               </p>
               <p className="mt-1 text-[#5A6E8C]">
-                Vous pouvez préparer et enregistrer votre demande en brouillon (<code className="font-mono">PUT /students/me/partner-organization-request</code>), mais la soumission officielle (<code className="font-mono">POST /students/me/partner-organization-request/submit</code>) exige que votre adresse email soit vérifiée (<code className="font-mono font-bold">emailVerified: true</code>).
+                Vous pouvez préparer et enregistrer votre demande en brouillon (<code className="font-mono">POST /partnership-requests</code> / <code className="font-mono">PUT /partnership-requests/me/{'{requestId}'}</code>), mais la soumission officielle (<code className="font-mono">POST /partnership-requests/me/{'{requestId}'}/submit</code>) exige que votre adresse email soit vérifiée (<code className="font-mono font-bold">emailVerified: true</code>). En mode démonstration actuel, ces opérations restent simulées localement jusqu’au lot <code className="font-mono">SF-015</code>.
               </p>
             </div>
           </div>

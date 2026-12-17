@@ -44,6 +44,7 @@ export const WorkspaceLayout: React.FC<{ workspaceRole: UserRole }> = ({
   workspaceRole,
 }) => {
   const {
+    apiConfig,
     currentUser,
     currentStudent,
     currentOrganization,
@@ -62,6 +63,7 @@ export const WorkspaceLayout: React.FC<{ workspaceRole: UserRole }> = ({
     toastMessage,
   } = useApp();
 
+  const isRealMode = apiConfig.mode === 'real';
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [demoMenuOpen, setDemoMenuOpen] = useState(false);
   const [avatarDropdownOpen, setAvatarDropdownOpen] = useState(false);
@@ -70,23 +72,23 @@ export const WorkspaceLayout: React.FC<{ workspaceRole: UserRole }> = ({
   const location = useLocation();
 
   const hasDualStudentOrgAccess = Boolean(
-    currentUser.grantedRoles?.includes('STUDENT') &&
+    !isRealMode &&
+      currentUser.grantedRoles?.includes('STUDENT') &&
       currentUser.grantedRoles?.includes('ORGANIZATION')
   );
 
-  // Synchronise l'espace actif : conserve le compte courant s'il possède la double permission (STUDENT + ORGANIZATION)
+  // Synchronise l'espace actif uniquement en mode mock (en mode réel, ProtectedRoute protège strictement les routes)
   useEffect(() => {
-    if (currentUser.role !== workspaceRole) {
-      if (
-        (workspaceRole === 'STUDENT' || workspaceRole === 'ORGANIZATION') &&
-        currentUser.grantedRoles?.includes(workspaceRole)
-      ) {
+    if (isRealMode) return;
+    const activeWorkspace = currentUser.activeWorkspace || currentUser.role;
+    if (activeWorkspace !== workspaceRole) {
+      if (currentUser.grantedRoles?.includes(workspaceRole)) {
         switchAuthorizedWorkspace(workspaceRole);
       } else {
         switchDemoRole(workspaceRole);
       }
     }
-  }, [workspaceRole]);
+  }, [workspaceRole, isRealMode]);
 
   useEffect(() => {
     setAvatarDropdownOpen(false);
@@ -106,7 +108,7 @@ export const WorkspaceLayout: React.FC<{ workspaceRole: UserRole }> = ({
   const handleLogout = () => {
     setAvatarDropdownOpen(false);
     logoutUser();
-    navigate('/');
+    navigate(isRealMode ? '/connexion' : '/');
   };
 
   const activeOrgMemberships = (currentUser.organizationMemberships || []).filter(
@@ -408,29 +410,44 @@ export const WorkspaceLayout: React.FC<{ workspaceRole: UserRole }> = ({
     ],
   };
 
+  const computeInitials = (fullName: string, fallback: string) => {
+    const parts = fullName.trim().split(/\s+/).filter(Boolean);
+    if (parts.length >= 2) {
+      return `${parts[0].charAt(0)}${parts[1].charAt(0)}`.toUpperCase();
+    }
+    if (parts.length === 1 && parts[0].length >= 2) {
+      return parts[0].slice(0, 2).toUpperCase();
+    }
+    return fallback;
+  };
+
   const roleLabels: Record<
     UserRole,
     { title: string; subtitle: string; initials: string }
   > = {
     STUDENT: {
       title: 'Espace Étudiant',
-      subtitle: `${currentStudent.firstName} ${currentStudent.lastName}`,
-      initials: `${currentStudent.firstName.charAt(0)}${currentStudent.lastName.charAt(0)}`,
+      subtitle: isRealMode
+        ? currentUser.fullName
+        : `${currentStudent.firstName} ${currentStudent.lastName}`,
+      initials: isRealMode
+        ? computeInitials(currentUser.fullName, 'ET')
+        : `${currentStudent.firstName.charAt(0)}${currentStudent.lastName.charAt(0)}`,
     },
     ORGANIZATION: {
       title: 'Espace Organisme',
-      subtitle: currentOrganization.officialName,
-      initials: 'OR',
+      subtitle: isRealMode ? currentUser.fullName : currentOrganization.officialName,
+      initials: isRealMode ? computeInitials(currentUser.fullName, 'OR') : 'OR',
     },
     CURATOR: {
       title: 'Espace Curateur',
-      subtitle: 'Contrôle qualité des bourses',
-      initials: 'CU',
+      subtitle: isRealMode ? currentUser.fullName : 'Contrôle qualité des bourses',
+      initials: isRealMode ? computeInitials(currentUser.fullName, 'CU') : 'CU',
     },
     ADMIN: {
       title: 'Espace Administrateur',
-      subtitle: 'Supervision plateforme',
-      initials: 'AD',
+      subtitle: isRealMode ? currentUser.fullName : 'Supervision plateforme',
+      initials: isRealMode ? computeInitials(currentUser.fullName, 'AD') : 'AD',
     },
   };
 
@@ -621,7 +638,8 @@ export const WorkspaceLayout: React.FC<{ workspaceRole: UserRole }> = ({
           ))}
         </nav>
 
-        {/* Menu compact réservé à la démonstration (replié par défaut) */}
+        {/* Menu compact réservé à la démonstration (masqué en mode API réel) */}
+        {!isRealMode && (
         <div className="p-3 border-t border-[#E6ECF5] bg-[#F8FAFD]">
           <button
             type="button"
@@ -762,6 +780,7 @@ export const WorkspaceLayout: React.FC<{ workspaceRole: UserRole }> = ({
             </div>
           )}
         </div>
+        )}
       </aside>
 
       {/* Colonne principale */}
@@ -840,7 +859,7 @@ export const WorkspaceLayout: React.FC<{ workspaceRole: UserRole }> = ({
             <button
               type="button"
               onClick={() => setMobileMenuOpen(!mobileMenuOpen)}
-              aria-label="Menu navigation et démonstration"
+              aria-label={isRealMode ? 'Menu de navigation' : 'Menu navigation et démonstration'}
               aria-expanded={mobileMenuOpen}
               className="md:hidden min-h-[40px] px-2.5 py-1.5 rounded-xl border border-[#E6ECF5] bg-[#F8FAFD] text-xs font-semibold text-[#203454] flex items-center gap-1 cursor-pointer"
             >
@@ -882,10 +901,24 @@ export const WorkspaceLayout: React.FC<{ workspaceRole: UserRole }> = ({
                       {roleLabels[workspaceRole].subtitle}
                     </div>
                     <div className="text-[11px] text-[#69768C] truncate">
-                      {workspaceRole === 'STUDENT'
+                      {isRealMode
+                        ? currentUser.email
+                        : workspaceRole === 'STUDENT'
                         ? `${currentStudent.currentStudyLevel || 'Étudiant'} · Objectif ${currentStudent.targetStudyLevel || 'Bourse'}`
                         : roleLabels[workspaceRole].title}
                     </div>
+                    {isRealMode && (
+                      <div className="mt-1.5 flex flex-wrap items-center gap-1">
+                        <span className="rounded bg-[#EBF0FF] px-1.5 py-0.5 text-[10px] font-mono font-bold text-[#3457D5]">
+                          {currentUser.activeWorkspace || currentUser.role}
+                        </span>
+                        {currentUser.emailVerified === false && (
+                          <span className="rounded bg-[#F5A17B]/20 px-1.5 py-0.5 text-[10px] font-semibold text-[#9A3412]">
+                            Email non vérifié
+                          </span>
+                        )}
+                      </div>
+                    )}
                   </div>
 
                   {/* Option de basculement d'espace multi-rôles & multi-organismes (POST /auth/workspace/switch) */}
@@ -1031,7 +1064,7 @@ export const WorkspaceLayout: React.FC<{ workspaceRole: UserRole }> = ({
                       className="w-full min-h-[44px] sm:min-h-0 flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-medium text-[#B42318] hover:bg-[#B42318]/10 transition-colors cursor-pointer text-left"
                     >
                       <LogOut className="w-4 h-4" />
-                      <span>Déconnexion</span>
+                      <span>{isRealMode ? 'Déconnexion (locale)' : 'Déconnexion'}</span>
                     </button>
                   </div>
                 </div>
@@ -1111,7 +1144,8 @@ export const WorkspaceLayout: React.FC<{ workspaceRole: UserRole }> = ({
               ))}
             </div>
 
-            {/* Section Démonstration */}
+            {/* Section Démonstration (masquée en mode API réel) */}
+            {!isRealMode && (
             <div className="pt-3 border-t border-[#E6ECF5] space-y-3">
               <div className="text-[11px] font-semibold uppercase tracking-wider text-[#69768C]">
                 Menu démonstration
@@ -1241,6 +1275,7 @@ export const WorkspaceLayout: React.FC<{ workspaceRole: UserRole }> = ({
                 Réinitialiser la démo
               </button>
             </div>
+            )}
           </div>
         )}
 

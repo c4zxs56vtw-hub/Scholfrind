@@ -1,11 +1,21 @@
-import { getApiRuntimeConfig } from '../apiConfig';
-import { executeHttpRequest } from '../httpClient';
+import {
+  BACKEND_CAPABILITIES,
+  BackendCapabilityKey,
+  getApiRuntimeConfig,
+} from '../apiConfig';
+import {
+  executeHttpRequest,
+  HttpBinaryResponse,
+  ScholarFindApiError,
+} from '../httpClient';
 import {
   adaptApiAcademicRecordToUi,
   adaptApiApplicationRecordToUi,
+  adaptApiAuditLogToUi,
   adaptApiDuplicateToUi,
   adaptApiNotificationToUi,
   adaptApiOfficialSourceToUi,
+  adaptApiPartnershipRequestToUi,
   adaptApiScholarshipDraftToUi,
   adaptApiScholarshipToUi,
   adaptApiStudentProfileToUi,
@@ -19,23 +29,29 @@ import {
 } from '../adapters/openapiAdapters';
 import {
   ApiAcademicRecordDto,
+  ApiAddOrganizationMemberRequest,
   ApiAdminOverviewResponseDto,
   ApiAiExtractionRequest,
   ApiAiExtractionResultDto,
   ApiAnonymizedCandidateProfileDto,
   ApiApplicationRecordDto,
   ApiAppNotificationDto,
+  ApiApprovePartnershipRequest,
   ApiAuditLogEntryDto,
   ApiAuditLogQueryFilters,
+  ApiAuthResponse,
+  ApiBinaryDocumentDownload,
   ApiCommercialSubscriptionDto,
   ApiCreateOfficialSourceRequest,
+  ApiCreatePartnershipRequestDraft,
   ApiCreateScholarshipDraftRequest,
   ApiCurateScholarshipRequest,
-  ApiDecidePartnerOrganizationRequest,
   ApiDecideSubscriptionRequest,
   ApiDuplicateCandidateDto,
   ApiEligibilityReportDto,
+  ApiEmailVerificationResponse,
   ApiEvaluateApplicationRequest,
+  ApiGenericAcceptedResponse,
   ApiIngestionJobDto,
   ApiIngestionJobPageDto,
   ApiIngestionJobRequest,
@@ -45,41 +61,45 @@ import {
   ApiOrganizationMembershipDto,
   ApiOrganizationPlanCatalogDto,
   ApiOrganizationProfileDto,
-  ApiPartnerDocumentCategory,
-  ApiPartnerOrganizationRequestDto,
-  ApiPartnerOrganizationRequestPageDto,
-  ApiPartnerOrganizationUiType,
-  ApiPartnerRequestStatus,
-  ApiPartnerSupportingDocumentDto,
+  ApiOrganizationType,
+  ApiPartnershipDecisionReasonRequest,
+  ApiPartnershipRequestDocumentDto,
+  ApiPartnershipRequestDto,
+  ApiPartnershipRequestMoreInfoRequest,
+  ApiPartnershipRequestPageDto,
+  ApiPartnershipRequestStatus,
   ApiProfileCompletionDto,
   ApiPublicScholarshipFilters,
   ApiPublishScholarshipRequest,
   ApiRecommendationsResponseDto,
+  ApiRegisterStudentRequest,
   ApiRequestSubscriptionChange,
   ApiRespondInvitationRequest,
-  ApiSavePartnerOrganizationDraftRequest,
   ApiScholarshipDraftDto,
   ApiScholarshipDraftPageDto,
   ApiScholarshipDto,
   ApiScholarshipPageDto,
   ApiSendInvitationRequest,
+  ApiStartPartnershipReviewRequest,
   ApiStudentDashboardResponseDto,
   ApiStudentPreferencesDto,
   ApiStudentProfileDto,
   ApiSubmitApplicationRequest,
-  ApiSubmitPartnerOrganizationRequest,
   ApiSubscriptionRequestDto,
-  ApiUpdateOrganizationMembershipRequest,
+  ApiUpdateOrganizationMemberRequest,
   ApiUpdateOrganizationProfileRequest,
+  ApiUpdatePartnershipRequestDraft,
   ApiUpdateScholarshipDraftRequest,
   ApiUpdateStudentPreferencesRequest,
   ApiUpdateStudentProfileRequest,
+  ApiUpdateUserRolesRequest,
+  ApiUploadPartnershipDocumentRequest,
   ApiUpsertAcademicRecordRequest,
   ApiUpsertOrganizationCampaignRequest,
-  ApiUpsertOrganizationMembershipRequest,
   ApiUpsertScholarshipRequest,
   ApiUserAccountDto,
   ApiUserRole,
+  ApiWorkspaceSwitchResponse,
 } from '../openapi.types';
 import {
   AcademicRecord,
@@ -87,12 +107,14 @@ import {
   ApplicationRecord,
   ApplicationStatus,
   AppNotification,
+  AuditLogEntry,
   CommercialSubscription,
   DuplicateCandidate,
   EligibilityReport,
   IngestionJob,
   OfficialSource,
   OrganizationCampaign,
+  PartnerOrganizationRequest,
   ProfileCompletion,
   Scholarship,
   ScholarshipDraft,
@@ -100,16 +122,20 @@ import {
   SubscriptionRequest,
 } from '../../types';
 import { evaluateScholarshipEligibility } from '../../features/eligibility/eligibilityEngine';
+import { buildRegisterStudentRequest } from '../../features/auth/authAndPartnerLogic';
+import {
+  GENERIC_RESEND_VERIFICATION_MESSAGE,
+  SF010C_PUBLIC_HTTP_POLICY,
+} from '../../features/auth/authRecoveryLogic';
 
 /**
- * Couche de services métier SCHOLARFIND alignée sur les 102 opérations
- * du contrat OpenAPI 1.2 (`SCHOLARFIND_API_Contrat_1.2_compatible.yaml`, 100 % rétrocompatible 1.1 et 1.0).
+ * Couche de services métier SCHOLARFIND alignée sur les 113 opérations (90 chemins)
+ * du contrat canonique OpenAPI 3.0.3 v1.2.0 (`contracts/openapi/scholarfind-api.yaml`).
  *
  * COMPORTEMENT :
- * - En mode 'mock' (défaut) : opère de manière synchrone/asynchrone sur les données
- *   de démonstration sans émettre de requête HTTP.
- * - En mode 'real' : invoque `executeHttpRequest()` sur les chemins exacts du contrat
- *   et applique les adaptateurs de données.
+ * - En mode 'mock' (défaut) : opère exclusivement sur les données locales de démonstration sans requête HTTP.
+ * - En mode 'real' : invoque `executeHttpRequest()` sur les chemins exacts du contrat canonique.
+ *   Note FE-005 : le branchement réel de l'authentification est préparé contractuellement mais reste réservé à FE-010B.
  */
 
 // ============================================================================
@@ -574,109 +600,128 @@ export const studentApiService = {
   },
 
   /**
-   * operationId: listMyPartnerOrganizationRequests (additif OpenAPI 1.2)
-   * GET /students/me/partner-organization-requests
+   * operationId: createPartnershipRequestDraft (OpenAPI v1.2.0 — réservé FE-015)
+   * POST /partnership-requests
    */
-  async listMyPartnerOrganizationRequests(): Promise<ApiPartnerOrganizationRequestDto[]> {
-    return executeHttpRequest<ApiPartnerOrganizationRequestDto[]>({
-      method: 'GET',
-      path: '/students/me/partner-organization-requests',
+  async createPartnershipRequestDraft(
+    req: ApiCreatePartnershipRequestDraft
+  ): Promise<PartnerOrganizationRequest> {
+    const dto = await executeHttpRequest<ApiPartnershipRequestDto>({
+      method: 'POST',
+      path: '/partnership-requests',
+      body: req,
     });
+    return adaptApiPartnershipRequestToUi(dto);
   },
 
   /**
-   * operationId: getMyPartnerOrganizationRequest (additif OpenAPI 1.2)
-   * GET /students/me/partner-organization-request
+   * operationId: listMyPartnershipRequests (OpenAPI v1.2.0 — réservé FE-015)
+   * GET /partnership-requests/me
    */
-  async getMyPartnerOrganizationRequest(): Promise<ApiPartnerOrganizationRequestDto> {
-    return executeHttpRequest<ApiPartnerOrganizationRequestDto>({
+  async listMyPartnershipRequests(): Promise<PartnerOrganizationRequest[]> {
+    const dtos = await executeHttpRequest<ApiPartnershipRequestDto[]>({
       method: 'GET',
-      path: '/students/me/partner-organization-request',
+      path: '/partnership-requests/me',
     });
+    return dtos.map((d) => adaptApiPartnershipRequestToUi(d));
   },
 
   /**
-   * operationId: saveMyPartnerOrganizationRequestDraft (additif OpenAPI 1.2)
-   * PUT /students/me/partner-organization-request
+   * operationId: getMyPartnershipRequest (OpenAPI v1.2.0 — réservé FE-015)
+   * GET /partnership-requests/me/{requestId}
    */
-  async saveMyPartnerOrganizationRequestDraft(
-    req: ApiSavePartnerOrganizationDraftRequest
-  ): Promise<ApiPartnerOrganizationRequestDto> {
-    return executeHttpRequest<ApiPartnerOrganizationRequestDto>({
+  async getMyPartnershipRequest(
+    requestId: string
+  ): Promise<PartnerOrganizationRequest> {
+    const dto = await executeHttpRequest<ApiPartnershipRequestDto>({
+      method: 'GET',
+      path: `/partnership-requests/me/${requestId}`,
+    });
+    return adaptApiPartnershipRequestToUi(dto);
+  },
+
+  /**
+   * operationId: updateMyPartnershipRequestDraft (OpenAPI v1.2.0 — réservé FE-015)
+   * PUT /partnership-requests/me/{requestId}
+   */
+  async updateMyPartnershipRequestDraft(
+    requestId: string,
+    req: ApiUpdatePartnershipRequestDraft
+  ): Promise<PartnerOrganizationRequest> {
+    const dto = await executeHttpRequest<ApiPartnershipRequestDto>({
       method: 'PUT',
-      path: '/students/me/partner-organization-request',
+      path: `/partnership-requests/me/${requestId}`,
       body: req,
     });
+    return adaptApiPartnershipRequestToUi(dto);
   },
 
   /**
-   * operationId: submitMyPartnerOrganizationRequest (additif OpenAPI 1.2)
-   * POST /students/me/partner-organization-request/submit
-   * EXIGENCE SÉCURITÉ : requiert emailVerified === true côté utilisateur.
+   * operationId: submitPartnershipRequest (OpenAPI v1.2.0 — réservé FE-015)
+   * POST /partnership-requests/me/{requestId}/submit
+   * EXIGENCE SÉCURITÉ : requiert emailVerified === true côté serveur (403 sinon).
    */
-  async submitMyPartnerOrganizationRequest(
-    req: ApiSubmitPartnerOrganizationRequest
-  ): Promise<ApiPartnerOrganizationRequestDto> {
-    return executeHttpRequest<ApiPartnerOrganizationRequestDto>({
+  async submitMyPartnershipRequest(
+    requestId: string
+  ): Promise<PartnerOrganizationRequest> {
+    const dto = await executeHttpRequest<ApiPartnershipRequestDto>({
       method: 'POST',
-      path: '/students/me/partner-organization-request/submit',
-      body: req,
+      path: `/partnership-requests/me/${requestId}/submit`,
+    });
+    return adaptApiPartnershipRequestToUi(dto);
+  },
+
+  /**
+   * operationId: uploadPartnershipRequestDocument (OpenAPI v1.2.0 — réservé FE-015)
+   * POST /partnership-requests/me/{requestId}/documents (multipart/form-data)
+   */
+  async uploadPartnershipRequestDocument(
+    requestId: string,
+    req: ApiUploadPartnershipDocumentRequest
+  ): Promise<ApiPartnershipRequestDocumentDto> {
+    const formData = new FormData();
+    formData.append('documentType', req.documentType);
+    if (req.fileName) {
+      formData.append('file', req.file, req.fileName);
+    } else {
+      formData.append('file', req.file);
+    }
+    return executeHttpRequest<ApiPartnershipRequestDocumentDto>({
+      method: 'POST',
+      path: `/partnership-requests/me/${requestId}/documents`,
+      body: formData,
+      bodyType: 'multipart',
     });
   },
 
   /**
-   * operationId: uploadPartnerSupportingDocument (additif OpenAPI 1.2)
-   * POST /students/me/partner-organization-request/documents
+   * operationId: deleteMyPartnershipDocument (OpenAPI v1.2.0 — réservé FE-015)
+   * DELETE /partnership-requests/me/{requestId}/documents/{documentId}
    */
-  async uploadPartnerSupportingDocument(
-    fileName: string,
-    category: ApiPartnerDocumentCategory
-  ): Promise<ApiPartnerSupportingDocumentDto> {
-    return executeHttpRequest<ApiPartnerSupportingDocumentDto>({
-      method: 'POST',
-      path: '/students/me/partner-organization-request/documents',
-      body: { fileName, category },
-    });
-  },
-
-  /**
-   * operationId: deletePartnerSupportingDocument (additif OpenAPI 1.2)
-   * DELETE /students/me/partner-organization-request/documents/{documentId}
-   */
-  async deletePartnerSupportingDocument(documentId: string): Promise<void> {
+  async deleteMyPartnershipDocument(
+    requestId: string,
+    documentId: string
+  ): Promise<void> {
     await executeHttpRequest<void>({
       method: 'DELETE',
-      path: `/students/me/partner-organization-request/documents/${documentId}`,
+      path: `/partnership-requests/me/${requestId}/documents/${documentId}`,
+      responseType: 'void',
     });
   },
 
   /**
-   * operationId: getPartnerSupportingDocumentMetadata (additif OpenAPI 1.2)
-   * GET /partner-organization-requests/{requestId}/documents/{documentId}
-   * Consultation sécurisée des métadonnées (étudiant propriétaire ou ADMIN ; auditée pour ADMIN).
+   * operationId: downloadMyPartnershipDocument (OpenAPI v1.2.0 — réservé FE-015)
+   * GET /partnership-requests/me/{requestId}/documents/{documentId}/download
+   * Retourne un flux binaire (application/octet-stream) sans jamais appeler JSON.parse().
    */
-  async getPartnerSupportingDocumentMetadata(
+  async downloadMyPartnershipDocument(
     requestId: string,
     documentId: string
-  ): Promise<ApiPartnerSupportingDocumentDto> {
-    return executeHttpRequest<ApiPartnerSupportingDocumentDto>({
+  ): Promise<ApiBinaryDocumentDownload> {
+    return executeHttpRequest<HttpBinaryResponse>({
       method: 'GET',
-      path: `/partner-organization-requests/${requestId}/documents/${documentId}`,
-    });
-  },
-
-  /**
-   * operationId: downloadPartnerSupportingDocument (additif OpenAPI 1.2)
-   * GET /partner-organization-requests/{requestId}/documents/{documentId}/content
-   * Téléchargement sécurisé du document (jamais via URL publique ; audité par PARTNERSHIP_DOCUMENT_ACCESSED).
-   */
-  async downloadPartnerSupportingDocument(
-    requestId: string,
-    documentId: string
-  ): Promise<Blob> {
-    return executeHttpRequest<Blob>({
-      method: 'GET',
-      path: `/partner-organization-requests/${requestId}/documents/${documentId}/content`,
+      path: `/partnership-requests/me/${requestId}/documents/${documentId}/download`,
+      responseType: 'blob',
     });
   },
 };
@@ -851,53 +896,65 @@ export const organizationApiService = {
   },
 
   /**
-   * operationId: listOrganizationMembers (additif OpenAPI 1.2)
+   * operationId: listOrganizationMembers (OpenAPI v1.2.0 — réservé FE-015)
    * GET /organizations/me/members
    */
-  async listOrganizationMembers(): Promise<ApiOrganizationMembershipDto[]> {
+  async listOrganizationMembers(
+    organizationIdHeader?: string
+  ): Promise<ApiOrganizationMembershipDto[]> {
     return executeHttpRequest<ApiOrganizationMembershipDto[]>({
       method: 'GET',
       path: '/organizations/me/members',
+      headers: organizationIdHeader ? { 'X-Organization-Id': organizationIdHeader } : undefined,
     });
   },
 
   /**
-   * operationId: addOrganizationMember (additif OpenAPI 1.2)
+   * operationId: addOrganizationMember (OpenAPI v1.2.0 — réservé FE-015)
    * POST /organizations/me/members
    */
   async addOrganizationMember(
-    req: ApiUpsertOrganizationMembershipRequest
+    req: ApiAddOrganizationMemberRequest,
+    organizationIdHeader?: string
   ): Promise<ApiOrganizationMembershipDto> {
     return executeHttpRequest<ApiOrganizationMembershipDto>({
       method: 'POST',
       path: '/organizations/me/members',
       body: req,
+      headers: organizationIdHeader ? { 'X-Organization-Id': organizationIdHeader } : undefined,
     });
   },
 
   /**
-   * operationId: updateOrganizationMember (additif OpenAPI 1.2)
-   * PATCH /organizations/me/members/{membershipId}
+   * operationId: updateOrganizationMember (OpenAPI v1.2.0 — réservé FE-015)
+   * PATCH /organizations/me/members/{memberId}
    */
   async updateOrganizationMember(
-    membershipId: string,
-    req: ApiUpdateOrganizationMembershipRequest
+    memberId: string,
+    req: ApiUpdateOrganizationMemberRequest,
+    organizationIdHeader?: string
   ): Promise<ApiOrganizationMembershipDto> {
     return executeHttpRequest<ApiOrganizationMembershipDto>({
       method: 'PATCH',
-      path: `/organizations/me/members/${membershipId}`,
+      path: `/organizations/me/members/${memberId}`,
       body: req,
+      headers: organizationIdHeader ? { 'X-Organization-Id': organizationIdHeader } : undefined,
     });
   },
 
   /**
-   * operationId: removeOrganizationMember (additif OpenAPI 1.2)
-   * DELETE /organizations/me/members/{membershipId}
+   * operationId: revokeOrganizationMember (OpenAPI v1.2.0 — réservé FE-015)
+   * DELETE /organizations/me/members/{memberId}
    */
-  async removeOrganizationMember(membershipId: string): Promise<void> {
+  async revokeOrganizationMember(
+    memberId: string,
+    organizationIdHeader?: string
+  ): Promise<void> {
     await executeHttpRequest<void>({
       method: 'DELETE',
-      path: `/organizations/me/members/${membershipId}`,
+      path: `/organizations/me/members/${memberId}`,
+      responseType: 'void',
+      headers: organizationIdHeader ? { 'X-Organization-Id': organizationIdHeader } : undefined,
     });
   },
 };
@@ -1280,14 +1337,18 @@ export const adminApiService = {
     });
   },
 
-  async changeUserRole(
+  /**
+   * operationId: updateUserRoles (OpenAPI v1.2.0 — remplace PATCH /admin/users/{userId}/role)
+   * PUT /admin/users/{userId}/roles
+   */
+  async updateUserRoles(
     userId: string,
-    role: ApiUserRole
+    req: ApiUpdateUserRolesRequest
   ): Promise<ApiUserAccountDto> {
     return executeHttpRequest<ApiUserAccountDto>({
-      method: 'PATCH',
-      path: `/admin/users/${userId}/role`,
-      body: { role },
+      method: 'PUT',
+      path: `/admin/users/${userId}/roles`,
+      body: req,
     });
   },
 
@@ -1309,191 +1370,264 @@ export const adminApiService = {
 
   async getAuditLogs(
     filters?: ApiAuditLogQueryFilters | string
-  ): Promise<ApiAuditLogEntryDto[]> {
+  ): Promise<AuditLogEntry[]> {
     const query =
       typeof filters === 'string'
         ? { actionType: filters }
         : (filters as Record<string, string | number | boolean | undefined> | undefined);
-    return executeHttpRequest<ApiAuditLogEntryDto[]>({
+    const dtos = await executeHttpRequest<ApiAuditLogEntryDto[]>({
       method: 'GET',
       path: '/admin/audit-logs',
       query,
     });
+    return dtos.map(adaptApiAuditLogToUi);
   },
 
   /**
-   * operationId: listAdminPartnerOrganizationRequests (additif OpenAPI 1.2)
-   * GET /admin/organization-requests
+   * operationId: listAdminPartnershipRequests (OpenAPI v1.2.0 — réservé FE-015)
+   * GET /admin/partnership-requests
    */
-  async listAdminPartnerOrganizationRequests(query?: {
+  async listAdminPartnershipRequests(query?: {
     page?: number;
     size?: number;
-    status?: ApiPartnerRequestStatus;
+    status?: ApiPartnershipRequestStatus;
+    organizationType?: ApiOrganizationType;
     country?: string;
-    organizationType?: ApiPartnerOrganizationUiType;
     q?: string;
-  }): Promise<ApiPartnerOrganizationRequestPageDto> {
-    return executeHttpRequest<ApiPartnerOrganizationRequestPageDto>({
+  }): Promise<ApiPartnershipRequestPageDto> {
+    return executeHttpRequest<ApiPartnershipRequestPageDto>({
       method: 'GET',
-      path: '/admin/organization-requests',
+      path: '/admin/partnership-requests',
       query,
     });
   },
 
   /**
-   * operationId: getAdminPartnerOrganizationRequestById (additif OpenAPI 1.2)
-   * GET /admin/organization-requests/{requestId}
+   * operationId: getAdminPartnershipRequest (OpenAPI v1.2.0 — réservé FE-015)
+   * GET /admin/partnership-requests/{requestId}
    */
-  async getAdminPartnerOrganizationRequestById(
+  async getAdminPartnershipRequest(
     requestId: string
-  ): Promise<ApiPartnerOrganizationRequestDto> {
-    return executeHttpRequest<ApiPartnerOrganizationRequestDto>({
+  ): Promise<ApiPartnershipRequestDto> {
+    return executeHttpRequest<ApiPartnershipRequestDto>({
       method: 'GET',
-      path: `/admin/organization-requests/${requestId}`,
+      path: `/admin/partnership-requests/${requestId}`,
     });
   },
 
   /**
-   * operationId: decidePartnerOrganizationRequest (additif OpenAPI 1.2)
-   * POST /admin/organization-requests/{requestId}/decide
+   * operationId: startPartnershipReview (OpenAPI v1.2.0 — réservé FE-015)
+   * POST /admin/partnership-requests/{requestId}/review
    */
-  async decidePartnerOrganizationRequest(
+  async startPartnershipReview(
     requestId: string,
-    req: ApiDecidePartnerOrganizationRequest
-  ): Promise<ApiPartnerOrganizationRequestDto> {
-    return executeHttpRequest<ApiPartnerOrganizationRequestDto>({
+    req?: ApiStartPartnershipReviewRequest
+  ): Promise<ApiPartnershipRequestDto> {
+    return executeHttpRequest<ApiPartnershipRequestDto>({
       method: 'POST',
-      path: `/admin/organization-requests/${requestId}/decide`,
+      path: `/admin/partnership-requests/${requestId}/review`,
       body: req,
     });
   },
+
+  /**
+   * operationId: requestPartnershipMoreInfo (OpenAPI v1.2.0 — réservé FE-015)
+   * POST /admin/partnership-requests/{requestId}/request-more-info
+   */
+  async requestPartnershipMoreInfo(
+    requestId: string,
+    req: ApiPartnershipRequestMoreInfoRequest
+  ): Promise<ApiPartnershipRequestDto> {
+    return executeHttpRequest<ApiPartnershipRequestDto>({
+      method: 'POST',
+      path: `/admin/partnership-requests/${requestId}/request-more-info`,
+      body: req,
+    });
+  },
+
+  /**
+   * operationId: approvePartnershipRequest (OpenAPI v1.2.0 — réservé FE-015)
+   * POST /admin/partnership-requests/{requestId}/approve
+   */
+  async approvePartnershipRequest(
+    requestId: string,
+    req?: ApiApprovePartnershipRequest
+  ): Promise<ApiPartnershipRequestDto> {
+    return executeHttpRequest<ApiPartnershipRequestDto>({
+      method: 'POST',
+      path: `/admin/partnership-requests/${requestId}/approve`,
+      body: req,
+    });
+  },
+
+  /**
+   * operationId: rejectPartnershipRequest (OpenAPI v1.2.0 — réservé FE-015)
+   * POST /admin/partnership-requests/{requestId}/reject
+   */
+  async rejectPartnershipRequest(
+    requestId: string,
+    req: ApiPartnershipDecisionReasonRequest
+  ): Promise<ApiPartnershipRequestDto> {
+    return executeHttpRequest<ApiPartnershipRequestDto>({
+      method: 'POST',
+      path: `/admin/partnership-requests/${requestId}/reject`,
+      body: req,
+    });
+  },
+
+  /**
+   * operationId: downloadAdminPartnershipDocument (OpenAPI v1.2.0 — réservé FE-015)
+   * GET /admin/partnership-requests/{requestId}/documents/{documentId}/download
+   * Flux binaire audité par PARTNERSHIP_DOCUMENT_ACCESSED côté backend.
+   */
+  async downloadAdminPartnershipDocument(
+    requestId: string,
+    documentId: string
+  ): Promise<ApiBinaryDocumentDownload> {
+    return executeHttpRequest<HttpBinaryResponse>({
+      method: 'GET',
+      path: `/admin/partnership-requests/${requestId}/documents/${documentId}/download`,
+      responseType: 'blob',
+    });
+  },
 };
+
+function assertBackendCapability(
+  capability: BackendCapabilityKey,
+  path: string,
+  targetLot: string
+): void {
+  if (!BACKEND_CAPABILITIES[capability]) {
+    throw new ScholarFindApiError({
+      status: 501,
+      path,
+      code: 'FEATURE_NOT_AVAILABLE_YET',
+      message: `Cette fonctionnalité (${path}) n’est pas encore activée sur le backend SCHOLARFIND (prévue dans le lot ${targetLot}).`,
+    });
+  }
+}
 
 // ============================================================================
 // 6. AUTHENTIFICATION, INSCRIPTION PUBLIQUE & RÉCUPÉRATION MOT DE PASSE (/auth/*)
 // ============================================================================
 export const authApiService = {
   /**
-   * operationId: loginUser
+   * operationId: loginUser (périmètre SF-010B — ACTIF en FE-010B)
    * POST /auth/login
    */
-  async loginUser(payload: { email: string; password: string }) {
+  async loginUser(payload: { email: string; password: string }): Promise<ApiAuthResponse | null> {
     const config = getApiRuntimeConfig();
     if (config.mode === 'real') {
-      return executeHttpRequest<{
-        accessToken: string;
-        tokenType: string;
-        expiresIn: number;
-        user: ApiUserAccountDto;
-      }>({
+      assertBackendCapability('authLogin', '/auth/login', 'SF-010B');
+      return executeHttpRequest<ApiAuthResponse>({
         method: 'POST',
         path: '/auth/login',
         body: payload,
+        skipAuthHeader: true,
+        skipUnauthorizedHandler: true,
       });
     }
     return null;
   },
 
   /**
-   * operationId: registerStudent
+   * operationId: registerStudent (périmètre SF-010B — ACTIF en FE-010B)
    * POST /auth/register/student
-   * RÈGLE DE SÉCURITÉ : L'inscription publique crée exclusivement un compte STUDENT.
+   * RÈGLE DE SÉCURITÉ :
+   * - L'inscription publique crée exclusivement un compte STUDENT.
+   * - Exige termsAccepted=true et privacyNoticeAcknowledged=true sans défaut implicite.
+   * - N'injecte jamais de pays ou de données académiques fictifs.
    */
-  async registerPublicStudent(payload: {
-    firstName: string;
-    lastName: string;
-    email: string;
-    password: string;
-    nationality?: string;
-    residenceCountry?: string;
-    acceptedTerms?: boolean;
-    acceptedPrivacy?: boolean;
-  }) {
+  async registerPublicStudent(payload: ApiRegisterStudentRequest): Promise<ApiAuthResponse | null> {
+    const validRequest = buildRegisterStudentRequest(payload);
     const config = getApiRuntimeConfig();
     if (config.mode === 'real') {
-      return executeHttpRequest<{
-        accessToken: string;
-        tokenType: string;
-        expiresIn: number;
-        user: ApiUserAccountDto;
-      }>({
+      assertBackendCapability('authRegister', '/auth/register/student', 'SF-010B');
+      return executeHttpRequest<ApiAuthResponse>({
         method: 'POST',
         path: '/auth/register/student',
-        body: {
-          firstName: payload.firstName,
-          lastName: payload.lastName,
-          email: payload.email,
-          password: payload.password,
-          nationality: payload.nationality || 'Cameroun',
-          residenceCountry: payload.residenceCountry || 'Cameroun',
-          acceptedTerms: payload.acceptedTerms ?? true,
-          acceptedPrivacy: payload.acceptedPrivacy ?? true,
-        },
+        body: validRequest,
+        skipAuthHeader: true,
+        skipUnauthorizedHandler: true,
       });
     }
     return null;
   },
 
   /**
-   * operationId: verifyEmailAddress (additif OpenAPI 1.2)
-   * POST /auth/verify-email
+   * operationId: getCurrentUser (périmètre SF-010B — ACTIF en FE-010B)
+   * GET /auth/me
    */
-  async verifyEmailAddress(token: string): Promise<ApiUserAccountDto | null> {
+  async getCurrentUser(): Promise<ApiUserAccountDto | null> {
     const config = getApiRuntimeConfig();
     if (config.mode === 'real') {
+      assertBackendCapability('authMe', '/auth/me', 'SF-010B');
       return executeHttpRequest<ApiUserAccountDto>({
+        method: 'GET',
+        path: '/auth/me',
+      });
+    }
+    return null;
+  },
+
+  /**
+   * operationId: verifyEmail (périmètre SF-010C — BLOQUÉ en mode real jusqu'à GATE D / SF-010C GREEN)
+   * POST /auth/verify-email -> 200 EmailVerificationResponse
+   */
+  async verifyEmailAddress(token: string): Promise<ApiEmailVerificationResponse | null> {
+    const config = getApiRuntimeConfig();
+    if (config.mode === 'real') {
+      assertBackendCapability('emailVerification', '/auth/verify-email', 'SF-010C');
+      return executeHttpRequest<ApiEmailVerificationResponse>({
         method: 'POST',
         path: '/auth/verify-email',
         body: { token },
+        ...SF010C_PUBLIC_HTTP_POLICY,
       });
     }
     return null;
   },
 
   /**
-   * operationId: resendVerificationEmail (additif OpenAPI 1.2)
-   * POST /auth/resend-verification
+   * operationId: resendVerificationEmail (périmètre SF-010C — BLOQUÉ en mode real jusqu'à GATE D / SF-010C GREEN)
+   * POST /auth/resend-verification -> 202 GenericAcceptedResponse (tolère corps vide)
    */
-  async resendVerificationEmail(email: string): Promise<{ message: string }> {
+  async resendVerificationEmail(email: string): Promise<ApiGenericAcceptedResponse> {
     const config = getApiRuntimeConfig();
     if (config.mode === 'real') {
-      await executeHttpRequest<void>({
+      assertBackendCapability('emailVerification', '/auth/resend-verification', 'SF-010C');
+      const res = await executeHttpRequest<ApiGenericAcceptedResponse | undefined>({
         method: 'POST',
         path: '/auth/resend-verification',
-        body: { email },
+        body: { email: email.trim() },
+        ...SF010C_PUBLIC_HTTP_POLICY,
       });
+      return res ?? { message: GENERIC_RESEND_VERIFICATION_MESSAGE };
     }
     return {
-      message:
-        'Si cette adresse email est enregistrée et en attente de vérification, un nouveau lien de confirmation vous a été envoyé.',
+      message: GENERIC_RESEND_VERIFICATION_MESSAGE,
     };
   },
 
   /**
-   * operationId: switchActiveWorkspace (additif OpenAPI 1.2)
+   * operationId: switchWorkspace (périmètre SF-010D — BLOQUÉ en mode real jusqu'à FE-010D)
    * POST /auth/workspace/switch
-   * Permet de basculer vers STUDENT ou vers ORGANIZATION (avec organizationId optionnel).
+   * Permet de basculer vers STUDENT, ORGANIZATION (avec organizationId requis), CURATOR ou ADMIN.
    * N'accorde jamais de nouveaux droits.
    */
   async switchActiveWorkspace(
-    targetRole: 'STUDENT' | 'ORGANIZATION',
-    organizationId?: string
-  ) {
+    targetRole: ApiUserRole,
+    organizationId?: string | null
+  ): Promise<ApiWorkspaceSwitchResponse | null> {
     const config = getApiRuntimeConfig();
     if (config.mode === 'real') {
-      return executeHttpRequest<{
-        accessToken: string;
-        tokenType: string;
-        expiresIn: number;
-        user: ApiUserAccountDto;
-      }>({
+      assertBackendCapability('workspaceSwitch', '/auth/workspace/switch', 'SF-010D');
+      return executeHttpRequest<ApiWorkspaceSwitchResponse>({
         method: 'POST',
         path: '/auth/workspace/switch',
         body: {
           targetRole,
-          ...(targetRole === 'ORGANIZATION' && organizationId
-            ? { organizationId }
-            : {}),
+          organizationId: targetRole === 'ORGANIZATION' ? organizationId ?? null : null,
         },
       });
     }
@@ -1501,18 +1635,14 @@ export const authApiService = {
   },
 
   /**
-   * operationId: refreshSession (OpenAPI 1.2)
+   * operationId: refreshSession (périmètre SF-010D — BLOQUÉ en mode real jusqu'à FE-010D)
    * POST /auth/refresh
    */
-  async refreshSession() {
+  async refreshSession(): Promise<ApiAuthResponse | null> {
     const config = getApiRuntimeConfig();
     if (config.mode === 'real') {
-      return executeHttpRequest<{
-        accessToken: string;
-        tokenType: string;
-        expiresIn: number;
-        user: ApiUserAccountDto;
-      }>({
+      assertBackendCapability('sessionRefresh', '/auth/refresh', 'SF-010D');
+      return executeHttpRequest<ApiAuthResponse>({
         method: 'POST',
         path: '/auth/refresh',
       });
@@ -1521,50 +1651,52 @@ export const authApiService = {
   },
 
   /**
-   * operationId: logoutUser (OpenAPI 1.2)
+   * operationId: logoutUser (périmètre SF-010D — BLOQUÉ en mode real jusqu'à FE-010D)
    * POST /auth/logout
    */
   async logoutUser(): Promise<void> {
     const config = getApiRuntimeConfig();
     if (config.mode === 'real') {
+      assertBackendCapability('serverLogout', '/auth/logout', 'SF-010D');
       await executeHttpRequest<void>({
         method: 'POST',
         path: '/auth/logout',
+        responseType: 'void',
       });
     }
   },
 
   /**
-   * operationId: requestPasswordReset
-   * POST /auth/password/forgot
-   * RÈGLE DE SÉCURITÉ : Réponse générique (202 Accepted) qui ne révèle jamais si l'email existe.
+   * operationId: requestPasswordReset (périmètre SF-010C — BLOQUÉ en mode real jusqu'à GATE D / SF-010C GREEN)
+   * POST /auth/password/forgot -> 202 Accepted sans corps (réponse générique anti-énumération).
    */
-  async requestPasswordReset(email: string): Promise<{ message: string }> {
+  async requestPasswordReset(email: string): Promise<void> {
     const config = getApiRuntimeConfig();
     if (config.mode === 'real') {
-      return executeHttpRequest<{ message: string }>({
+      assertBackendCapability('passwordReset', '/auth/password/forgot', 'SF-010C');
+      await executeHttpRequest<void>({
         method: 'POST',
         path: '/auth/password/forgot',
-        body: { email },
+        body: { email: email.trim() },
+        ...SF010C_PUBLIC_HTTP_POLICY,
       });
     }
-    return {
-      message:
-        'Si cette adresse email est associée à un compte SCHOLARFIND actif, un lien sécurisé de réinitialisation vous a été envoyé.',
-    };
   },
 
   /**
-   * operationId: resetPassword
-   * POST /auth/password/reset
+   * operationId: resetPassword (périmètre SF-010C — BLOQUÉ en mode real jusqu'à GATE D / SF-010C GREEN)
+   * POST /auth/password/reset -> 204 No Content sans corps.
    */
   async resetPassword(token: string, newPassword: string): Promise<void> {
     const config = getApiRuntimeConfig();
     if (config.mode === 'real') {
+      assertBackendCapability('passwordReset', '/auth/password/reset', 'SF-010C');
       await executeHttpRequest<void>({
         method: 'POST',
         path: '/auth/password/reset',
         body: { token, newPassword },
+        responseType: 'void',
+        ...SF010C_PUBLIC_HTTP_POLICY,
       });
     }
   },

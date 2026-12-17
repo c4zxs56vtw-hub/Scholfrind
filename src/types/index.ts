@@ -376,20 +376,23 @@ export interface UserAccount {
   email: string;
   fullName: string;
   /** Source de vérité unique des rôles globaux attribués par le backend */
-  grantedRoles?: UserRole[];
+  grantedRoles: UserRole[];
+  /** Espaces accessibles dans la session courante */
+  availableWorkspaces: UserRole[];
   /** Espace de travail actuellement actif dans la session */
-  activeRole?: UserRole;
+  activeWorkspace: UserRole;
   /** Profil étudiant associé */
-  studentProfileId?: string | null;
+  studentProfileId: string | null;
   /** Appartenances aux organismes partenaires avec rôle interne (OWNER, ORG_ADMIN, MANAGER, EVALUATOR) */
-  organizationMemberships?: OrganizationMembership[];
+  organizationMemberships: OrganizationMembership[];
   /** Organisme actuellement sélectionné */
-  activeOrganizationId?: string | null;
+  activeOrganizationId: string | null;
   active: boolean;
-  emailVerified?: boolean;
+  emailVerified: boolean;
+  emailVerifiedAt: string | null;
   createdAt: string;
   lastLoginAt: string;
-  /** @deprecated Dérivé de activeRole pour compatibilité existante */
+  /** @deprecated Dérivé de activeWorkspace pour compatibilité existante */
   role: UserRole;
   /** @deprecated Dérivé de activeOrganizationId ou studentProfileId pour compatibilité existante */
   linkedEntityId: string;

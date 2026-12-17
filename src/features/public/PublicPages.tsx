@@ -28,7 +28,7 @@ import {
   PageHeader,
   Panel,
 } from '../../components/ui/DesignSystem';
-import { UserRole } from '../../types';
+import { AcademicLevel, StudyDomain } from '../../types';
 
 /**
  * 1. PAGE D'ACCUEIL PUBLIQUE (/)
@@ -382,13 +382,13 @@ export const PublicCatalogPage: React.FC = () => {
         }
         if (
           targetLevelFilter !== 'TOUS' &&
-          !s.criteria.targetStudyLevels.includes(targetLevelFilter as any)
+          !s.criteria.targetStudyLevels.includes(targetLevelFilter as AcademicLevel)
         ) {
           return false;
         }
         if (
           domainFilter !== 'TOUS' &&
-          !s.criteria.eligibleDomains.includes(domainFilter as any) &&
+          !s.criteria.eligibleDomains.includes(domainFilter as StudyDomain) &&
           !s.criteria.eligibleDomains.includes('Tous domaines')
         ) {
           return false;
@@ -666,7 +666,7 @@ export const PublicCatalogPage: React.FC = () => {
               <select
                 id="catalog-sort"
                 value={sortBy}
-                onChange={(e) => setSortBy(e.target.value as any)}
+                onChange={(e) => setSortBy(e.target.value as 'DEADLINE' | 'GRADE')}
                 className="px-3 py-1.5 bg-[#F8FAFD] border border-[#E6ECF5] rounded-xl text-xs text-[#253047]"
               >
                 <option value="DEADLINE">Date limite la plus proche</option>
@@ -712,7 +712,7 @@ export const PublicCatalogPage: React.FC = () => {
               <select
                 id="catalog-sort-inline"
                 value={sortBy}
-                onChange={(e) => setSortBy(e.target.value as any)}
+                onChange={(e) => setSortBy(e.target.value as 'DEADLINE' | 'GRADE')}
                 className="px-2.5 py-1 bg-[#F8FAFD] border border-[#E6ECF5] rounded-lg text-xs text-[#253047]"
               >
                 <option value="DEADLINE">Date limite</option>
@@ -1623,244 +1623,3 @@ export const PricingPage: React.FC = () => {
   );
 };
 
-/**
- * 7. PAGES CONNEXION (/connexion) ET INSCRIPTION (/inscription) SIMULÉES
- */
-export const AuthPage: React.FC<{ mode: 'LOGIN' | 'REGISTER' }> = ({
-  mode,
-}) => {
-  const {
-    users,
-    switchDemoUser,
-    switchDemoRole,
-    registerStudentAccount,
-    showToast,
-  } = useApp();
-  const navigate = useNavigate();
-
-  const [email, setEmail] = useState('amina.ndongo@etudiant-demo.cm');
-  const [password, setPassword] = useState('demo-scholarfind-2026');
-  const [registerRole, setRegisterRole] = useState<UserRole>('STUDENT');
-  const [fullName, setFullName] = useState('');
-  const [nationality, setNationality] = useState('Cameroun');
-  const [residenceCountry, setResidenceCountry] = useState('Cameroun');
-  const [error, setError] = useState('');
-
-  const navigateForRole = (role: UserRole) => {
-    if (role === 'STUDENT') navigate('/etudiant/tableau-de-bord');
-    if (role === 'ORGANIZATION') navigate('/organisme/tableau-de-bord');
-    if (role === 'CURATOR') navigate('/curateur/tableau-de-bord');
-    if (role === 'ADMIN') navigate('/admin/tableau-de-bord');
-  };
-
-  const handleSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-    setError('');
-    if (!email.trim() || !password.trim()) {
-      setError('Veuillez renseigner votre adresse e-mail et votre mot de passe.');
-      return;
-    }
-
-    if (mode === 'LOGIN') {
-      const matched = users.find(
-        (u) => u.email.toLowerCase() === email.toLowerCase()
-      );
-      if (matched) {
-        switchDemoUser(matched.id);
-        navigateForRole(matched.role);
-      } else {
-        switchDemoRole('STUDENT');
-        navigate('/etudiant/tableau-de-bord');
-      }
-    } else {
-      if (!fullName.trim()) {
-        setError('Veuillez indiquer votre nom complet ou le nom de votre structure.');
-        return;
-      }
-      if (registerRole === 'STUDENT') {
-        const parts = fullName.trim().split(/\s+/);
-        const firstName = parts[0] || fullName.trim();
-        const lastName = parts.slice(1).join(' ') || 'Étudiant';
-        registerStudentAccount({
-          firstName,
-          lastName,
-          email: email.trim(),
-          nationality,
-          residenceCountry,
-        });
-        navigate('/etudiant/profil');
-        return;
-      }
-      switchDemoRole(registerRole);
-      showToast(
-        `Inscription simulée validée (${fullName}). Bienvenue dans votre espace.`
-      );
-      navigateForRole(registerRole);
-    }
-  };
-
-  return (
-    <div className="max-w-4xl mx-auto px-4 sm:px-6 py-10">
-      <PageHeader
-        kicker="AUTHENTIFICATION SIMULÉE (PRÉPARATION INTÉGRATION JWT SPRING BOOT)"
-        title={
-          mode === 'LOGIN'
-            ? 'Connexion à votre espace SCHOLARFIND'
-            : 'Création de compte SCHOLARFIND'
-        }
-        subtitle="Cette interface simule l’authentification locale pour la démonstration. En production, la vérification des identifiants et les jetons d’accès seront gérés par le backend Java Spring Boot."
-      />
-
-      <div className="grid grid-cols-1 md:grid-cols-12 gap-6">
-        <div className="md:col-span-7">
-          <Panel
-            title={
-              mode === 'LOGIN'
-                ? 'Identifiants de session'
-                : 'Informations du nouveau compte'
-            }
-          >
-            <form onSubmit={handleSubmit} className="space-y-4 text-xs">
-              {error && (
-                <div className="p-3 bg-[#B42318]/10 border border-[#B42318]/30 text-[#B42318] rounded font-medium">
-                  {error}
-                </div>
-              )}
-
-              {mode === 'REGISTER' && (
-                <>
-                  <div>
-                    <label
-                      htmlFor="auth-role"
-                      className="block font-medium text-[#253047] mb-1"
-                    >
-                      Type de compte *
-                    </label>
-                    <select
-                      id="auth-role"
-                      value={registerRole}
-                      onChange={(e) =>
-                        setRegisterRole(e.target.value as UserRole)
-                      }
-                      className="w-full px-3 py-2 bg-white border border-[#E6ECF5] rounded-xl"
-                    >
-                      <option value="STUDENT">
-                        Étudiant / Candidat à une bourse (Gratuit)
-                      </option>
-                      <option value="ORGANIZATION">
-                        Organisme financeur (Université, Fondation, Ministère,
-                        Entreprise)
-                      </option>
-                    </select>
-                  </div>
-
-                  <div>
-                    <label
-                      htmlFor="auth-fullname"
-                      className="block font-medium text-[#253047] mb-1"
-                    >
-                      Nom et prénom (ou nom officiel de l’organisme) *
-                    </label>
-                    <input
-                      id="auth-fullname"
-                      type="text"
-                      value={fullName}
-                      onChange={(e) => setFullName(e.target.value)}
-                      placeholder="Ex: Jean-Michel Nkoa"
-                      className="w-full px-3 py-2 bg-white border border-[#E6ECF5] rounded-xl"
-                    />
-                  </div>
-                </>
-              )}
-
-              <div>
-                <label
-                  htmlFor="auth-email"
-                  className="block font-medium text-[#253047] mb-1"
-                >
-                  Adresse e-mail *
-                </label>
-                <input
-                  id="auth-email"
-                  type="email"
-                  value={email}
-                  onChange={(e) => setEmail(e.target.value)}
-                  className="w-full px-3 py-2 bg-white border border-[#E6ECF5] rounded-xl"
-                />
-              </div>
-
-              <div>
-                <label
-                  htmlFor="auth-password"
-                  className="block font-medium text-[#253047] mb-1"
-                >
-                  Mot de passe (simulation) *
-                </label>
-                <input
-                  id="auth-password"
-                  type="password"
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  className="w-full px-3 py-2 bg-white border border-[#E6ECF5] rounded-xl"
-                />
-              </div>
-
-              <div className="pt-2 flex items-center justify-between gap-4">
-                <Button type="submit" variant="primary">
-                  {mode === 'LOGIN'
-                    ? 'Se connecter (Simulation)'
-                    : 'Créer mon compte (Simulation)'}
-                </Button>
-                {mode === 'LOGIN' ? (
-                  <Link
-                    to="/inscription"
-                    className="text-xs font-semibold text-[#203454] underline"
-                  >
-                    Créer un nouveau compte
-                  </Link>
-                ) : (
-                  <Link
-                    to="/connexion"
-                    className="text-xs font-semibold text-[#203454] underline"
-                  >
-                    Déjà inscrit ? Se connecter
-                  </Link>
-                )}
-              </div>
-            </form>
-          </Panel>
-        </div>
-
-        {/* Colonne droite : Connexion rapide en 1 clic aux comptes de démonstration */}
-        <div className="md:col-span-5">
-          <Panel
-            title="Comptes de démonstration prêts à l’emploi"
-            subtitle="Cliquez sur un profil pour charger immédiatement ses données"
-          >
-            <div className="space-y-2.5">
-              {users.map((u) => (
-                <button
-                  key={u.id}
-                  type="button"
-                  onClick={() => {
-                    switchDemoUser(u.id);
-                    navigateForRole(u.role);
-                  }}
-                  className="w-full text-left p-3 rounded border border-[#E6ECF5] bg-[#F8FAFD] hover:bg-[#3457D5]/10 hover:border-[#203454]/40 transition-colors cursor-pointer"
-                >
-                  <div className="flex items-center justify-between text-xs font-semibold text-[#203454]">
-                    <span>{u.fullName}</span>
-                    <span className="text-[11px] text-[#3457D5]">{u.role}</span>
-                  </div>
-                  <div className="text-[11px] text-[#69768C] mt-0.5">
-                    {u.email}
-                  </div>
-                </button>
-              ))}
-            </div>
-          </Panel>
-        </div>
-      </div>
-    </div>
-  );
-};

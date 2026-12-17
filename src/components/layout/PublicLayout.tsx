@@ -13,9 +13,11 @@ import {
 } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
 import { UserRole } from '../../types';
+import { resolveDefaultWorkspacePathForRole } from '../../features/auth/authAndPartnerLogic';
 
 export const PublicLayout: React.FC = () => {
   const {
+    apiConfig,
     isAuthenticated,
     currentUser,
     currentStudent,
@@ -23,6 +25,7 @@ export const PublicLayout: React.FC = () => {
     logoutUser,
     toastMessage,
   } = useApp();
+  const isRealMode = apiConfig.mode === 'real';
   const [demoDropdownOpen, setDemoDropdownOpen] = useState(false);
   const [avatarDropdownOpen, setAvatarDropdownOpen] = useState(false);
   const avatarRef = useRef<HTMLDivElement>(null);
@@ -57,17 +60,30 @@ export const PublicLayout: React.FC = () => {
   const handleLogout = () => {
     setAvatarDropdownOpen(false);
     logoutUser();
-    navigate('/');
+    navigate(isRealMode ? '/connexion' : '/');
   };
 
-  const studentInitials = `${currentStudent.firstName.charAt(0)}${currentStudent.lastName.charAt(0)}`;
+  const activeWorkspace = currentUser.activeWorkspace || currentUser.role;
+  const activeWorkspacePath = resolveDefaultWorkspacePathForRole(activeWorkspace);
+  const nameParts = currentUser.fullName.trim().split(/\s+/).filter(Boolean);
+  const displayInitials = isRealMode
+    ? nameParts.length >= 2
+      ? `${nameParts[0].charAt(0)}${nameParts[1].charAt(0)}`.toUpperCase()
+      : (nameParts[0]?.slice(0, 2) || 'SF').toUpperCase()
+    : `${currentStudent.firstName.charAt(0)}${currentStudent.lastName.charAt(0)}`;
+  const displayFirstName = isRealMode
+    ? nameParts[0] || currentUser.fullName
+    : currentStudent.firstName;
+  const displayFullName = isRealMode
+    ? currentUser.fullName
+    : `${currentStudent.firstName} ${currentStudent.lastName}`;
   const isOrganismesSection =
     location.pathname.startsWith('/organismes') ||
     location.pathname.startsWith('/tarification');
 
   // Affiche la barre inférieure mobile permanente pour l'étudiant connecté (ex: sur /bourses, /bourses/:id)
   const showStudentMobileBottomBar =
-    isAuthenticated && currentUser.role === 'STUDENT';
+    isAuthenticated && activeWorkspace === 'STUDENT';
 
   const studentBottomNavItems = [
     {
@@ -171,7 +187,7 @@ export const PublicLayout: React.FC = () => {
             </NavLink>
             {isAuthenticated && (
               <NavLink
-                to="/etudiant/tableau-de-bord"
+                to={activeWorkspacePath}
                 className={({ isActive }) =>
                   `transition-colors whitespace-nowrap py-1 ${
                     isActive
@@ -185,8 +201,9 @@ export const PublicLayout: React.FC = () => {
             )}
           </nav>
 
-          {/* Actions à droite : Menu démo discret + Avatar étudiant connecté OU Connexion / Inscription */}
+          {/* Actions à droite : Menu démo discret (masqué en mode API réel) + Avatar connecté OU Connexion / Inscription */}
           <div className="flex items-center gap-1.5 sm:gap-2.5 shrink-0 relative">
+            {!isRealMode && (
             <div className="relative" ref={demoRef}>
               <button
                 type="button"
@@ -267,11 +284,12 @@ export const PublicLayout: React.FC = () => {
                 </div>
               )}
             </div>
+            )}
 
             {isAuthenticated ? (
               <div className="flex items-center gap-2">
                 <Link
-                  to="/etudiant/tableau-de-bord"
+                  to={activeWorkspacePath}
                   className="hidden sm:inline-flex items-center min-h-[38px] px-3.5 py-2 text-xs font-semibold text-[#3457D5] bg-[#3457D5]/10 hover:bg-[#3457D5] hover:text-white rounded-xl transition-colors whitespace-nowrap shrink-0"
                 >
                   Mon espace
@@ -287,10 +305,10 @@ export const PublicLayout: React.FC = () => {
                     className="flex items-center gap-1.5 sm:gap-2 min-h-[44px] p-1 pr-2 sm:pr-2.5 rounded-full bg-[#F8FAFD] hover:bg-[#E6ECF5]/60 border border-[#E6ECF5] transition-colors cursor-pointer"
                   >
                     <span className="w-8 h-8 rounded-full bg-[#3457D5] text-white text-xs font-bold flex items-center justify-center shrink-0">
-                      {studentInitials}
+                      {displayInitials}
                     </span>
                     <span className="hidden lg:inline text-xs font-semibold text-[#203454] max-w-[110px] truncate">
-                      {currentStudent.firstName}
+                      {displayFirstName}
                     </span>
                     <ChevronDown className="w-3.5 h-3.5 text-[#69768C]" />
                   </button>
@@ -302,10 +320,12 @@ export const PublicLayout: React.FC = () => {
                     >
                       <div className="px-3 py-2 border-b border-[#E6ECF5] mb-1">
                         <div className="text-xs font-bold text-[#203454] truncate">
-                          {currentStudent.firstName} {currentStudent.lastName}
+                          {displayFullName}
                         </div>
                         <div className="text-[11px] text-[#69768C] truncate">
-                          Objectif {currentStudent.targetStudyLevel || 'Bourse'} · {currentStudent.studyDomain}
+                          {isRealMode
+                            ? currentUser.email
+                            : `Objectif ${currentStudent.targetStudyLevel || 'Bourse'} · ${currentStudent.studyDomain}`}
                         </div>
                       </div>
 
@@ -344,7 +364,7 @@ export const PublicLayout: React.FC = () => {
                           className="w-full flex items-center gap-2.5 min-h-[44px] sm:min-h-0 px-3 py-2 rounded-xl text-xs font-medium text-[#B42318] hover:bg-[#B42318]/10 transition-colors cursor-pointer text-left"
                         >
                           <LogOut className="w-4 h-4" />
-                          <span>Déconnexion</span>
+                          <span>{isRealMode ? 'Déconnexion (locale)' : 'Déconnexion'}</span>
                         </button>
                       </div>
                     </div>
@@ -394,7 +414,7 @@ export const PublicLayout: React.FC = () => {
           </Link>
           {isAuthenticated ? (
             <Link
-              to="/etudiant/tableau-de-bord"
+              to={activeWorkspacePath}
               className="min-h-[36px] inline-flex items-center whitespace-nowrap text-[#3457D5] font-semibold"
             >
               Mon espace
@@ -516,7 +536,11 @@ export const PublicLayout: React.FC = () => {
 
           <div className="pt-6 flex flex-col sm:flex-row items-center justify-between gap-4 text-xs text-[#69768C]">
             <div>© 2026 SCHOLARFIND — Plateforme de découverte de bourses.</div>
-            <div>Données de démonstration interactives.</div>
+            <div>
+              {isRealMode
+                ? 'Authentification connectée au backend Spring Boot (SF-010B).'
+                : 'Données de démonstration interactives.'}
+            </div>
           </div>
         </div>
       </footer>

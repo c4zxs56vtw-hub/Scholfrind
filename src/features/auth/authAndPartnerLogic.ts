@@ -1,5 +1,19 @@
-import { ApiOrganizationType } from '../../api/openapi.types';
-import { OrganizationMembership, UserAccount, UserRole } from '../../types';
+import {
+  ApiAcademicLevel,
+  ApiOrganizationType,
+  ApiRegisterStudentRequest,
+  ApiStudyDomain,
+  ApiUpdateUserRolesRequest,
+} from '../../api/openapi.types';
+import {
+  OrganizationMembership,
+  PartnerOrganizationUiType,
+  PartnerRequestStatus,
+  UserAccount,
+  UserRole,
+} from '../../types';
+
+export type { PartnerOrganizationUiType, PartnerRequestStatus };
 
 /**
  * Niveau de robustesse d'un mot de passe pour l'inscription et la réinitialisation
@@ -95,22 +109,8 @@ export function evaluatePasswordStrength(password: string): PasswordStrengthRepo
 
 /**
  * Statuts du cycle de vie d'une demande de création de compte organisme partenaire
+ * (ré-exportés depuis `../../types` sans duplication).
  */
-export type PartnerRequestStatus =
-  | 'DRAFT'
-  | 'SUBMITTED'
-  | 'UNDER_REVIEW'
-  | 'MORE_INFO_REQUIRED'
-  | 'APPROVED'
-  | 'REJECTED';
-
-export type PartnerOrganizationUiType =
-  | 'Entreprise'
-  | 'Université'
-  | 'Fondation'
-  | 'ONG'
-  | 'Institution publique'
-  | 'Autre';
 
 /**
  * Adaptateur bidirectionnel entre le type d'organisme du formulaire UI
@@ -270,31 +270,49 @@ export function canSubmitPartnerOrganizationRequest(params: {
 
 /**
  * Valide le changement d'espace de travail (`POST /auth/workspace/switch` - OpenAPI v1.2.0).
- * - Ne confère JAMAIS de nouveaux droits : `targetRole` doit figurer dans `grantedRoles`.
- * - Si `targetRole === 'ORGANIZATION'`, résout ou vérifie l'appartenance active (`OrganizationMembership` avec `status === 'ACTIVE'`).
+ * - Ne confère JAMAIS de nouveaux droits : `targetRole` doit figurer dans `availableWorkspaces` / `grantedRoles`.
+ * - Si `targetRole === 'ORGANIZATION'`, `organizationId` est requis (ou résolu parmi les appartenances `ACTIVE`).
+ * - Si `targetRole` vaut `'STUDENT' | 'CURATOR' | 'ADMIN'`, `organizationId` doit être absent ou `null`.
  */
 export function validateWorkspaceSwitch(params: {
   grantedRoles: UserRole[];
+  availableWorkspaces?: UserRole[];
   organizationMemberships: OrganizationMembership[];
-  targetRole: 'STUDENT' | 'ORGANIZATION';
-  organizationId?: string;
+  targetRole: UserRole;
+  organizationId?: string | null;
 }): {
   allowed: boolean;
-  resolvedOrganizationId?: string;
+  resolvedOrganizationId?: string | null;
   resolvedMembership?: OrganizationMembership;
-  errorCode?: 'ROLE_NOT_GRANTED' | 'NO_ACTIVE_ORG_MEMBERSHIP' | 'ORG_MEMBERSHIP_NOT_FOUND';
+  errorCode?:
+    | 'ROLE_NOT_GRANTED'
+    | 'INVALID_ORGANIZATION_PARAM'
+    | 'NO_ACTIVE_ORG_MEMBERSHIP'
+    | 'ORG_MEMBERSHIP_NOT_FOUND';
   reason?: string;
 } {
-  if (!params.grantedRoles.includes(params.targetRole)) {
+  const allowedSpaces =
+    params.availableWorkspaces && params.availableWorkspaces.length > 0
+      ? params.availableWorkspaces
+      : params.grantedRoles;
+
+  if (!allowedSpaces.includes(params.targetRole) || !params.grantedRoles.includes(params.targetRole)) {
     return {
       allowed: false,
       errorCode: 'ROLE_NOT_GRANTED',
-      reason: `Le rôle ${params.targetRole} ne figure pas dans vos rôles attribués (grantedRoles).`,
+      reason: `L’espace ${params.targetRole} ne figure pas dans vos rôles attribués (grantedRoles).`,
     };
   }
 
-  if (params.targetRole === 'STUDENT') {
-    return { allowed: true };
+  if (params.targetRole !== 'ORGANIZATION') {
+    if (params.organizationId !== undefined && params.organizationId !== null && params.organizationId !== '') {
+      return {
+        allowed: false,
+        errorCode: 'INVALID_ORGANIZATION_PARAM',
+        reason: `organizationId doit être absent ou null lorsque targetRole vaut ${params.targetRole}.`,
+      };
+    }
+    return { allowed: true, resolvedOrganizationId: null };
   }
 
   const activeMemberships = params.organizationMemberships.filter(
@@ -335,25 +353,97 @@ export function validateWorkspaceSwitch(params: {
 }
 
 /**
- * Synchronise les champs dépréciés `role` et `linkedEntityId` à partir de `activeRole`, `studentProfileId` et `activeOrganizationId`.
+ * Construit le DTO strict `RegisterStudentRequest` conforme à OpenAPI v1.2.0 :
+ * - Exige `termsAccepted === true` et `privacyNoticeAcknowledged === true` (jamais forcés).
+ * - N'injecte jamais de pays, diplôme ou niveau fictif lorsque non renseignés.
+ */
+export function buildRegisterStudentRequest(input: {
+  firstName: string;
+  lastName: string;
+  email: string;
+  password: string;
+  termsAccepted: boolean;
+  privacyNoticeAcknowledged: boolean;
+  nationality?: string;
+  residenceCountry?: string;
+  highestDiplomaObtained?: ApiAcademicLevel | '';
+  currentStudyLevel?: ApiAcademicLevel | '';
+  targetStudyLevel?: ApiAcademicLevel | '';
+  studyDomain?: ApiStudyDomain | '';
+}): ApiRegisterStudentRequest {
+  if (input.termsAccepted !== true || input.privacyNoticeAcknowledged !== true) {
+    throw new Error(
+      'Acceptation explicite des CGU (termsAccepted=true) et de la notice de confidentialité (privacyNoticeAcknowledged=true) requise.'
+    );
+  }
+
+  const request: ApiRegisterStudentRequest = {
+    firstName: input.firstName.trim(),
+    lastName: input.lastName.trim(),
+    email: input.email.trim(),
+    password: input.password,
+    termsAccepted: true,
+    privacyNoticeAcknowledged: true,
+  };
+
+  if (input.nationality?.trim()) request.nationality = input.nationality.trim();
+  if (input.residenceCountry?.trim()) request.residenceCountry = input.residenceCountry.trim();
+  if (input.highestDiplomaObtained) request.highestDiplomaObtained = input.highestDiplomaObtained;
+  if (input.currentStudyLevel) request.currentStudyLevel = input.currentStudyLevel;
+  if (input.targetStudyLevel) request.targetStudyLevel = input.targetStudyLevel;
+  if (input.studyDomain) request.studyDomain = input.studyDomain;
+
+  return request;
+}
+
+/**
+ * Construit le DTO `UpdateUserRolesRequest` (`PUT /admin/users/{userId}/roles`) :
+ * - Préserve le rôle `STUDENT` si déjà attribué au compte.
+ * - Exige un tableau non vide unique et un motif d'au moins 5 caractères.
+ */
+export function buildUpdateUserRolesRequest(params: {
+  currentRoles: UserRole[];
+  nextRoles: UserRole[];
+  reason: string;
+}): ApiUpdateUserRolesRequest {
+  const merged = new Set<UserRole>(params.nextRoles);
+  if (params.currentRoles.includes('STUDENT')) {
+    merged.add('STUDENT');
+  }
+  const grantedRoles = Array.from(merged);
+  if (grantedRoles.length === 0) {
+    throw new Error('Un compte utilisateur doit disposer d’au moins un rôle dans grantedRoles.');
+  }
+  const trimmedReason = params.reason.trim();
+  if (trimmedReason.length < 5) {
+    throw new Error('Un motif d’au moins 5 caractères est requis pour modifier les rôles.');
+  }
+  return {
+    grantedRoles,
+    reason: trimmedReason,
+  };
+}
+
+/**
+ * Synchronise les champs dépréciés `role` et `linkedEntityId` à partir de `activeWorkspace`, `studentProfileId` et `activeOrganizationId`.
  */
 export function deriveLegacyUserAccountFields<
   T extends Pick<
     UserAccount,
-    'activeRole' | 'studentProfileId' | 'activeOrganizationId'
+    'activeWorkspace' | 'studentProfileId' | 'activeOrganizationId'
   > & { role?: UserRole; linkedEntityId?: string }
 >(account: T): T & { role: UserRole; linkedEntityId: string } {
-  const effectiveRole: UserRole = account.activeRole || account.role || 'STUDENT';
+  const effectiveWorkspace: UserRole = account.activeWorkspace || account.role || 'STUDENT';
   const derivedLinkedEntityId =
-    effectiveRole === 'ORGANIZATION'
+    effectiveWorkspace === 'ORGANIZATION'
       ? account.activeOrganizationId ?? account.linkedEntityId
-      : effectiveRole === 'STUDENT'
+      : effectiveWorkspace === 'STUDENT'
       ? account.studentProfileId ?? account.linkedEntityId
       : account.linkedEntityId;
 
   return {
     ...account,
-    role: effectiveRole,
+    role: effectiveWorkspace,
     linkedEntityId: derivedLinkedEntityId || '',
   };
 }

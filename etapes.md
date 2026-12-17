@@ -96,3 +96,78 @@
 - [x] Vérifier le rendu réel et les parcours utilisateurs dans le navigateur (Desktop 1440x900 et Mobile 390x844).
 - [x] Mettre à jour `etapes.md` avec toutes les tâches réellement terminées.
 - [x] Rédiger le fichier `README.md` complet (présentation, architecture, comptes de démonstration, limites de la simulation et guide d'intégration Spring Boot / PostgreSQL).
+
+---
+
+## Étape 11 — FE-010 GATE A & FE-005 (Synchronisation contractuelle OpenAPI v1.2.0)
+
+> **État d'intégration :** Le frontend **n'est pas encore connecté au backend Spring Boot** (mode `mock` actif et mode API réel verrouillé jusqu'à `FE-010B`).
+
+### Résultat de FE-010 GATE A (Audit technique & contractuel)
+- Audit complet réalisé en lecture seule sur la branche `develop` (`b47d534`) : **41 routes**, **35 interfaces**, **77 méthodes de services API**, **20/20 tests unitaires initiaux**, contrat local non canonique (86 chemins / 109 opérations / 112 schémas), **8 divergences historiques actives et 2 partielles**, `node_modules/` absent, authentification simulée (token en `localStorage`, fallback `.catch(() => null)`, absence de `GET /auth/me`, absence de guards et de CSRF).
+
+### Provenance du contrat canonique & source unique de vérité
+- **Dépôt source (lecture seule) :** `D:\scholarfind-backend` — commit confirmé `8727837f00fd927b662d199121023cfaa05c7976` (`feat(identity): implement transactional student registration and Argon2id password hashing`).
+- **`contracts/openapi/scholarfind-api.yaml`** (`OpenAPI 3.0.3`, `version: 1.2.0`, 90 chemins, 113 opérations, 136 schémas, 727 `$ref`, 0 référence cassée) — SHA-256 : `64a3e43b14c1770857b98ad6c43241067db4d83e8cdadca08c644196a78d1623` (197 540 octets).
+- **`docs/openapi-v1.2-migration-mapping.md`** — SHA-256 : `0c207a995e0c8a56510cd68773afedf70d1a450c0be3e25452bd08fe288a6724` (13 767 octets).
+- **Synchronisation automatique :** `public/scholarfind-api.yaml` est généré et vérifié octet pour octet depuis `contracts/openapi/scholarfind-api.yaml` via `scripts/sync-openapi.mjs` (`npm run openapi:sync` / `npm run openapi:check`). Les anciens fichiers divergents `openapi.yaml` et `public/SCHOLARFIND_API_Contrat_1.2_compatible.yaml` ont été supprimés.
+
+### Corrections effectuées dans FE-005
+- [x] Installation reproductible des dépendances via `npm install` (alignement justifié de `esbuild` de `^0.25.0` à `^0.28.0` dans `package.json` pour satisfaire le `peerOptional` `^0.27.0 || ^0.28.0` de `vite@^8.3.0` sous npm sans `--force` ni `--legacy-peer-deps` ; `bun.lock` conservé, `package-lock.json` généré).
+- [x] Synchronisation complète des DTOs et types (`src/api/openapi.types.ts`, `src/types/index.ts`), des adaptateurs (`src/api/adapters/openapiAdapters.ts`) et de la logique métier (`src/features/auth/authAndPartnerLogic.ts`) : `activeRole` → `activeWorkspace`, `acceptedTerms` → `termsAccepted`, `acceptedPrivacy` → `privacyNoticeAcknowledged`, ajout de `availableWorkspaces` et `emailVerifiedAt`, suppression des valeurs fictives injectées automatiquement à l'inscription et suppression des consentements forcés à `true`.
+- [x] Préparation contractuelle de `GET /auth/me` (`authApiService.getCurrentUser`) sans activer l'intégration réelle.
+- [x] Alignement des routes canoniques de partenariat (`/partnership-requests*`, `/admin/partnership-requests*`, opérations distinctes `/review`, `/request-more-info`, `/approve`, `/reject`, `/download`) et de la gestion multi-rôles (`PUT /admin/users/{userId}/roles`).
+- [x] Préparation du client HTTP (`src/api/httpClient.ts`) pour `multipart/form-data` (`FormData`) et flux binaires (`Blob` + `Content-Disposition`).
+- [x] Suppression du composant obsolète `AuthPage` (avec sélecteur `registerRole`) et des 6 casts `as any` dans `PublicPages.tsx` et `OrganizationPages.tsx`, et verrouillage du bouton de mode API réel dans `AdminSettingsPage` jusqu'à `FE-010B`.
+
+### Commandes d'installation, de validation et de test
+```bash
+npm install
+npm run openapi:check
+npm run test
+npm run lint
+npx tsc --noEmit
+npm run build
+```
+
+### Dépendances backend restantes & points reportés à FE-010B (et suivants)
+- **Prérequis backend pour `FE-010B` :** rapport **GREEN** du lot `SF-010B`, confirmation du port local Spring Boot (ex. `28080`), configuration CORS/proxy même origine, nom exact du header CSRF (`XSRF-TOKEN`) et format effectif de `ApiError` / `AuthResponse`.
+- **Reportés à `FE-010B` :** connexion réelle de `POST /api/v1/auth/register/student`, `POST /api/v1/auth/login` et `GET /api/v1/auth/me`, migration du stockage de `accessToken` de `localStorage` vers la mémoire JS, configuration `VITE_API_MODE` / `VITE_API_BASE_URL` + proxy Vite, protection CSRF (`XSRF-TOKEN`), guards de routes (`ProtectedRoute` / `RoleGuard`), redirection dynamique vers `activeWorkspace`, stratégie temporaire de rechargement (F5) avant `SF-010D`, et masquage des menus/comptes démo en mode API réel.
+- **Reportés aux lots ultérieurs :** `FE-010C` (vérification email & reset mot de passe), `FE-010D` (refresh `sf_refresh`, déconnexion serveur, bascule `/auth/workspace/switch`), `FE-015` (partenariats & membres organismes) et `FE-020` (profil académique complet).
+
+
+---
+
+## Étape 7 : FE-010B — Intégration réelle de l'authentification (SF-010B `bbf02ef`)
+
+- **Branche dédiée :** `feat/fe-010b-auth-integration` (créée depuis `develop` `ef4665a`).
+- **Références backend vérifiées (`bbf02ef`) :** `contracts/openapi/scholarfind-api.yaml` (`v1.2.0`, parité SHA-256 LF 100 %) et `docs/frontend-auth-integration-sf-010b.md`.
+- **Endpoints réellement connectés en mode `VITE_API_MODE=real` :**
+  - `POST /api/v1/auth/register/student` (`201 Created`, rôle exclusif `STUDENT`, `termsAccepted=true`, `privacyNoticeAcknowledged=true`, profil privé par défaut).
+  - `POST /api/v1/auth/login` (`200 OK`, connexion unifiée sans choix de rôle préalable).
+  - `GET /api/v1/auth/me` (`200 OK`, hydratation autoritaire de `UserAccount` depuis PostgreSQL).
+- **Sécurité & sessions :**
+  - Access token JWT RS256 (900 s, tolérance `Duration.ZERO`) stocké **exclusivement en mémoire** dans `src/api/tokenStore.ts` (aucun JWT dans `localStorage` ni `sessionStorage`).
+  - `credentials: 'include'` pour les cookies backend `sf_refresh` (`HttpOnly`, `SameSite=Lax`, `Path=/api/v1/auth`) et `XSRF-TOKEN`.
+  - Proxy Vite same-origin `/api/v1` → `VITE_DEV_PROXY_TARGET` (`http://localhost:8080` par défaut, ou `http://localhost:28080` sur Windows). Utiliser `http://localhost:3000` (liste blanche CORS/Origin backend ; ne pas utiliser `http://127.0.0.1:3000`).
+  - Gestion homogène des erreurs HTTP `400`, `401`, `403`, `409`, `415`, `429` (lecture `Retry-After`), `500` et réseau/timeout dans `src/api/errorMessages.ts` sans aucune bascule silencieuse vers les mocks.
+  - Protection des routes privées via `src/components/auth/ProtectedRoute.tsx` (`grantedRoles`, `availableWorkspaces`, `activeWorkspace`).
+- **Restrictions explicites maintenues (aucun appel réseau ni succès fictif en mode `real`) :**
+  - `SF-010C` : vérification email, renvoi d'email, mot de passe oublié et réinitialisation bloqués (`FEATURE_NOT_AVAILABLE_YET`) ; aucune fausse affirmation « email envoyé ».
+  - `SF-010D` : `POST /auth/refresh`, `POST /auth/logout` et `POST /auth/workspace/switch` bloqués. La déconnexion en FE-010B est une **déconnexion locale** (purge mémoire) clairement distinguée de la révocation serveur. **Perte de session attendue au rechargement complet (F5)** tant que `SF-010D` n'est pas déployé.
+
+
+---
+
+## Étape 8 : FE-010C — Vérification email & récupération du mot de passe (GATE A, B, C GREEN)
+
+- **Branche dédiée :** `feat/fe-010c-email-verification-password-reset` (créée depuis `feat/fe-010b-auth-integration` `7efe005`).
+- **Contrat OpenAPI :** `contracts/openapi/scholarfind-api.yaml` (`v1.2.0`, SHA-256 `64a3e43b14c1770857b98ad6c43241067db4d83e8cdadca08c644196a78d1623`) volontairement **inchangé** jusqu'à GATE D (rapport GREEN backend `SF-010C` / `v1.2.1`).
+- **Logique métier pure & client HTTP :**
+  - `src/features/auth/authRecoveryLogic.ts` : extraction/nettoyage immédiat du `?token=` dans l'URL, masquage partiel des emails, validation email & mot de passe, compte à rebours configurable `60 s` + surcharge `Retry-After`, verrou anti-double soumission, confirmation explicite obligatoire (zéro auto-consommation dans `useEffect`), classification générique des erreurs de jeton, nettoyage de session mémoire post-reset et assainissement de journaux.
+  - `src/api/httpClient.ts` : prise en charge explicite de `200`/`201`/`202` JSON, `202` sans corps (`undefined`), `204` sans corps (`undefined`), et rejet explicite (`INVALID_JSON_RESPONSE`) des contenus JSON corrompus sur `2xx`.
+  - `src/api/services/scholarfindServices.ts` : politiques publiques `skipAuthHeader: true` et `skipUnauthorizedHandler: true` sur les 4 opérations `SF-010C` (`POST /auth/verify-email`, `POST /auth/resend-verification`, `POST /auth/password/forgot`, `POST /auth/password/reset`), maintenues strictement verrouillées en mode `real` via `BACKEND_CAPABILITIES` jusqu'à GATE D.
+- **Interfaces préparées :**
+  - Écran post-inscription (`EmailVerificationPendingPanel`), page publique `/verification-email` (`EmailVerificationPage`, 8 états + confirmation explicite), bannière discrète non bloquante sur `/etudiant/tableau-de-bord` (`UnverifiedEmailBanner`), encart statut email dans `/etudiant/profil`, `/mot-de-passe-oublie` (message générique anti-énumération + délai 60 s) et `/reinitialiser-mot-de-passe` (2 toggles indépendants, jauge de robustesse, purge mémoire `tokenStore`, mention révocation des sessions, retour `/connexion`).
+- **Validations GATE C :** `npm run lint` (0 erreur), `npm run test` (**55/55 PASS**), `npm run openapi:check` (OK `v1.2.0`), `npm run build` (PASS), validation navigateur complète mode `mock` (`5/5` parcours + `32/32` contrôles responsivité sur `320`, `360`, `375`, `390`, `430`, `768`, `1024`, `1440 px`) et mode `real` (`3/3` verrouillages `SF-010C`, `0` requête `/api/v1`, `0` erreur console).
+- **En attente de GATE D :** rapport GREEN backend `SF-010C`, confirmation des URL Mailpit et codes `ApiError`, synchronisation OpenAPI `v1.2.1`, activation de `BACKEND_CAPABILITIES.emailVerification` & `passwordReset`, et E2E complets avec Mailpit.
