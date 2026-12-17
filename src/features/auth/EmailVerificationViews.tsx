@@ -113,11 +113,8 @@ export const EmailVerificationPendingPanel: React.FC<{
       const formatted = formatApiErrorForUser(err);
       setResendError(formatted.message);
       if (formatted.retryAfterSeconds && formatted.retryAfterSeconds > 0) {
-        const nextSeconds = resolveNextCooldownSeconds(
-          formatted.retryAfterSeconds,
-          cooldownSeconds
-        );
-        setCooldownUntilMs(Date.now() + nextSeconds * 1000);
+        const retryWait = Math.ceil(formatted.retryAfterSeconds);
+        setCooldownUntilMs(Date.now() + retryWait * 1000);
       }
     } finally {
       setIsResending(false);
@@ -532,7 +529,8 @@ export const EmailVerificationPage: React.FC = () => {
       const formatted = formatApiErrorForUser(err);
       setResendError(formatted.message);
       if (formatted.retryAfterSeconds && formatted.retryAfterSeconds > 0) {
-        setCooldownUntilMs(Date.now() + formatted.retryAfterSeconds * 1000);
+        const retryWait = Math.ceil(formatted.retryAfterSeconds);
+        setCooldownUntilMs(Date.now() + retryWait * 1000);
       }
     } finally {
       setIsResending(false);

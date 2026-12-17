@@ -2062,6 +2062,7 @@ const ALL_AUDIT_ACTIONS: AuditActionType[] = [
   'AWARD_DECISION',
   'ACCOUNT_STATUS',
   'EMAIL_VERIFIED',
+  'PASSWORD_RESET',
   'PARTNERSHIP_SUBMITTED',
   'PARTNERSHIP_REVIEW_STARTED',
   'PARTNERSHIP_MORE_INFO_REQUESTED',
@@ -2122,8 +2123,8 @@ export const AdminAuditLogsPage: React.FC = () => {
   return (
     <div className="space-y-6" data-testid="admin-audit-logs-page">
       <PageHeader
-        kicker="CONFORMITÉ, SÉCURITÉ & TRAÇABILITÉ (OPENAPI 1.2.0)"
-        title="Journaux d’audit synchronisés (15 actions · 8 cibles · 5 rôles d’acteurs)"
+        kicker="CONFORMITÉ, SÉCURITÉ & TRAÇABILITÉ (OPENAPI 1.2.1)"
+        title="Journaux d’audit synchronisés (16 actions · 8 cibles · 5 rôles d’acteurs)"
         subtitle="Traçabilité complète : actorUserId, actorRolesSnapshot, targetType, targetId, previousState -> newState, reason et correlationId (Loi n° 2024/017)."
       />
 
@@ -2292,15 +2293,15 @@ export const AdminSettingsPage: React.FC = () => {
 
   return (
     <div className="space-y-6">
-      <PageHeader
+        <PageHeader
         kicker="CONFIGURATION TECHNIQUE & STACK OFFICIELLE"
-        title="Paramètres de la plateforme & Contrat OpenAPI 1.2.0"
+        title="Paramètres de la plateforme & Contrat OpenAPI 1.2.1"
         subtitle="Alignement Contract-First avec le monolithe modulaire Java 21 / Spring Boot 4.2.0 / PostgreSQL 17."
       />
 
       {/* Panneau de pilotage du mode API (Mock vs Real Spring Boot) */}
       <Panel
-        title="Mode d’intégration API (Contrat OpenAPI 1.2.0)"
+        title="Mode d’intégration API (Contrat OpenAPI 1.2.1)"
         subtitle="Basculez entre le mode Démonstration (Mock local par défaut) et le serveur Java Spring Boot 4.2.0, avec retour immédiat en 1 clic."
       >
         <div className="space-y-4 text-xs text-[#253047]">
@@ -2330,7 +2331,7 @@ export const AdminSettingsPage: React.FC = () => {
                 className="min-h-[44px] sm:min-h-[36px] inline-flex items-center gap-1.5 rounded-xl border border-[#3457D5] bg-[#EBF0FF] px-3 py-1.5 text-xs font-bold text-[#3457D5] hover:bg-[#3457D5] hover:text-white transition-colors"
               >
                 <Download className="h-3.5 w-3.5 shrink-0" />
-                <span>Télécharger OpenAPI 1.2.0 (.yaml)</span>
+                <span>Télécharger OpenAPI 1.2.1 (.yaml)</span>
               </a>
               {apiConfig.mode !== 'mock' ? (
                 <Button
@@ -2346,13 +2347,13 @@ export const AdminSettingsPage: React.FC = () => {
                   size="sm"
                   onClick={() => setApiMode('real')}
                 >
-                  Activer le mode API réel (SF-010B)
+                  Activer le mode API réel (SF-010B + SF-010C)
                 </Button>
               )}
             </div>
           </div>
           <p className="text-[11px] text-[#69768C]">
-            Phase actuelle : <strong>FE-010B (Authentification réelle)</strong>. Endpoints connectés en mode réel : <code className="font-mono">POST /api/v1/auth/register/student</code>, <code className="font-mono">POST /api/v1/auth/login</code> et <code className="font-mono">GET /api/v1/auth/me</code>. Les lots <code className="font-mono">SF-010C</code> (vérification email / mot de passe) et <code className="font-mono">SF-010D</code> (refresh / logout serveur / switch d’espace) restent bloqués jusqu’à leur livraison backend.
+            Phase actuelle : <strong>FE-010C (Authentification, Vérification Email & Mot de passe)</strong>. Endpoints connectés en mode réel : <code className="font-mono">/auth/register/student</code>, <code className="font-mono">/auth/login</code>, <code className="font-mono">/auth/me</code>, <code className="font-mono">/auth/verify-email</code>, <code className="font-mono">/auth/resend-verification</code>, <code className="font-mono">/auth/password/forgot</code> et <code className="font-mono">/auth/password/reset</code>. Le lot <code className="font-mono">SF-010D</code> (refresh / logout serveur / switch d’espace) reste bloqué jusqu’à sa livraison backend.
           </p>
         </div>
       </Panel>

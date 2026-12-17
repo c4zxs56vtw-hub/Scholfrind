@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: SCHOLARFIND B2B2C REST API
-  version: 1.2.0
+  version: 1.2.1
   description: |-
     Contrat d'interface OpenAPI 3.0.3 de la plateforme **SCHOLARFIND** (Système automatisé de recherche, de recommandation explicable, de vérification d'éligibilité aux bourses d'études et de mise en relation B2B2C).
 
@@ -1516,6 +1516,10 @@ paths:
       tags:
       - Auth
       summary: Complete reset with one-time token
+      description: Consomme un jeton de réinitialisation à usage unique haché (SHA-256 côté serveur, durée de vie limitée ;
+        retourne 400 BadRequest si le jeton est invalide, expiré ou déjà consommé), met à jour le mot de passe, incrémente
+        `tokenVersion` en révoquant toutes les sessions et refresh tokens actifs, enregistre un événement `PASSWORD_RESET` dans
+        le journal d'audit et déclenche l'envoi post-commit d'un email de notification de sécurité.
       operationId: resetPassword
       security: []
       requestBody:
@@ -5966,6 +5970,7 @@ components:
       - AWARD_DECISION
       - ACCOUNT_STATUS
       - EMAIL_VERIFIED
+      - PASSWORD_RESET
       - PARTNERSHIP_SUBMITTED
       - PARTNERSHIP_REVIEW_STARTED
       - PARTNERSHIP_MORE_INFO_REQUESTED
