@@ -47,6 +47,8 @@ import {
   StudyDomain,
 } from '../../types';
 import { MobileExpandableSearch } from './MobileExpandableSearch';
+import { UnverifiedEmailBanner } from '../auth/EmailVerificationViews';
+import { BACKEND_CAPABILITIES } from '../../api/apiConfig';
 
 /**
  * Sous-navigation de la rubrique « Pour moi »
@@ -446,6 +448,9 @@ export const StudentDashboardPage: React.FC = () => {
 
   return (
     <div className="space-y-6">
+      {/* Bannière discrète et non bloquante si l'adresse email reste non vérifiée */}
+      <UnverifiedEmailBanner />
+
       {/* 1. ACCUEIL & RECHERCHE PRINCIPALE */}
       <section className="space-y-4">
         {/* Version Mobile (< 768px) : Barre de recherche rétractable et animée */}
@@ -1090,6 +1095,63 @@ export const StudentProfilePage: React.FC = () => {
             </Button>
           </section>
         )}
+
+        {/* Statut de vérification de l'adresse email (lecture seule — jamais modifiable librement en mode réel) */}
+        <section
+          aria-label="Statut de l’adresse email"
+          data-testid="profile-email-verification-status"
+          className="bg-white border border-[#E6ECF5] rounded-2xl p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-xs"
+        >
+          <div className="flex items-start sm:items-center gap-3 min-w-0">
+            <div
+              className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${
+                currentUser.emailVerified === false
+                  ? 'bg-[#EBF0FF] text-[#3457D5]'
+                  : 'bg-[#DDF5EB] text-[#14533C]'
+              }`}
+            >
+              {currentUser.emailVerified === false ? (
+                <MailOpen className="w-4 h-4" aria-hidden="true" />
+              ) : (
+                <CheckCircle2 className="w-4 h-4" aria-hidden="true" />
+              )}
+            </div>
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-xs font-bold text-[#203454]">
+                  Adresse email du compte
+                </span>
+                <span
+                  className={`px-2 py-0.5 rounded-full text-[11px] font-semibold ${
+                    currentUser.emailVerified === false
+                      ? 'bg-[#F5A17B]/20 text-[#9A3412]'
+                      : 'bg-[#DDF5EB] text-[#14533C]'
+                  }`}
+                >
+                  {currentUser.emailVerified === false
+                    ? 'Non vérifiée'
+                    : 'Vérifiée'}
+                </span>
+              </div>
+              <p className="text-xs text-[#69768C] mt-0.5 break-all">
+                {currentUser.email}
+                {currentUser.emailVerified === false && !BACKEND_CAPABILITIES.emailVerification
+                  ? ' · Vérification par lien email en attente du lot SF-010C.'
+                  : ''}
+              </p>
+            </div>
+          </div>
+
+          {currentUser.emailVerified === false && (
+            <Link
+              to="/verification-email"
+              className="min-h-[44px] sm:min-h-[38px] inline-flex items-center justify-center gap-1.5 rounded-xl border border-[#3457D5] bg-[#EBF0FF]/70 px-3.5 py-2 text-xs font-bold text-[#3457D5] hover:bg-[#3457D5] hover:text-white transition-colors shrink-0"
+            >
+              <span>Vérifier mon adresse</span>
+              <ArrowRight className="w-3.5 h-3.5 shrink-0" />
+            </Link>
+          )}
+        </section>
 
         {/* SECTION 1 : INFORMATIONS PERSONNELLES */}
         <section className="bg-white border border-[#E6ECF5] rounded-2xl p-5 sm:p-6 shadow-xs space-y-5">

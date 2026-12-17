@@ -155,3 +155,19 @@ npm run build
 - **Restrictions explicites maintenues (aucun appel réseau ni succès fictif en mode `real`) :**
   - `SF-010C` : vérification email, renvoi d'email, mot de passe oublié et réinitialisation bloqués (`FEATURE_NOT_AVAILABLE_YET`) ; aucune fausse affirmation « email envoyé ».
   - `SF-010D` : `POST /auth/refresh`, `POST /auth/logout` et `POST /auth/workspace/switch` bloqués. La déconnexion en FE-010B est une **déconnexion locale** (purge mémoire) clairement distinguée de la révocation serveur. **Perte de session attendue au rechargement complet (F5)** tant que `SF-010D` n'est pas déployé.
+
+
+---
+
+## Étape 8 : FE-010C — Vérification email & récupération du mot de passe (GATE A, B, C GREEN)
+
+- **Branche dédiée :** `feat/fe-010c-email-verification-password-reset` (créée depuis `feat/fe-010b-auth-integration` `7efe005`).
+- **Contrat OpenAPI :** `contracts/openapi/scholarfind-api.yaml` (`v1.2.0`, SHA-256 `64a3e43b14c1770857b98ad6c43241067db4d83e8cdadca08c644196a78d1623`) volontairement **inchangé** jusqu'à GATE D (rapport GREEN backend `SF-010C` / `v1.2.1`).
+- **Logique métier pure & client HTTP :**
+  - `src/features/auth/authRecoveryLogic.ts` : extraction/nettoyage immédiat du `?token=` dans l'URL, masquage partiel des emails, validation email & mot de passe, compte à rebours configurable `60 s` + surcharge `Retry-After`, verrou anti-double soumission, confirmation explicite obligatoire (zéro auto-consommation dans `useEffect`), classification générique des erreurs de jeton, nettoyage de session mémoire post-reset et assainissement de journaux.
+  - `src/api/httpClient.ts` : prise en charge explicite de `200`/`201`/`202` JSON, `202` sans corps (`undefined`), `204` sans corps (`undefined`), et rejet explicite (`INVALID_JSON_RESPONSE`) des contenus JSON corrompus sur `2xx`.
+  - `src/api/services/scholarfindServices.ts` : politiques publiques `skipAuthHeader: true` et `skipUnauthorizedHandler: true` sur les 4 opérations `SF-010C` (`POST /auth/verify-email`, `POST /auth/resend-verification`, `POST /auth/password/forgot`, `POST /auth/password/reset`), maintenues strictement verrouillées en mode `real` via `BACKEND_CAPABILITIES` jusqu'à GATE D.
+- **Interfaces préparées :**
+  - Écran post-inscription (`EmailVerificationPendingPanel`), page publique `/verification-email` (`EmailVerificationPage`, 8 états + confirmation explicite), bannière discrète non bloquante sur `/etudiant/tableau-de-bord` (`UnverifiedEmailBanner`), encart statut email dans `/etudiant/profil`, `/mot-de-passe-oublie` (message générique anti-énumération + délai 60 s) et `/reinitialiser-mot-de-passe` (2 toggles indépendants, jauge de robustesse, purge mémoire `tokenStore`, mention révocation des sessions, retour `/connexion`).
+- **Validations GATE C :** `npm run lint` (0 erreur), `npm run test` (**55/55 PASS**), `npm run openapi:check` (OK `v1.2.0`), `npm run build` (PASS), validation navigateur complète mode `mock` (`5/5` parcours + `32/32` contrôles responsivité sur `320`, `360`, `375`, `390`, `430`, `768`, `1024`, `1440 px`) et mode `real` (`3/3` verrouillages `SF-010C`, `0` requête `/api/v1`, `0` erreur console).
+- **En attente de GATE D :** rapport GREEN backend `SF-010C`, confirmation des URL Mailpit et codes `ApiError`, synchronisation OpenAPI `v1.2.1`, activation de `BACKEND_CAPABILITIES.emailVerification` & `passwordReset`, et E2E complets avec Mailpit.

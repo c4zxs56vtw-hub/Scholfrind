@@ -239,11 +239,27 @@ export async function executeHttpRequest<TResponse>(
   }
 
   const text = await response.text();
+  const trimmedText = text.trim();
+
+  if (response.ok && trimmedText.length === 0) {
+    // HTTP 202 / 204 (ou 2xx) sans corps : retourner undefined sans tenter response.json()
+    return undefined as unknown as TResponse;
+  }
+
   let parsed: unknown = null;
-  if (text) {
+  if (trimmedText.length > 0) {
     try {
-      parsed = JSON.parse(text);
+      parsed = JSON.parse(trimmedText);
     } catch {
+      if (response.ok) {
+        // Ne jamais masquer une erreur de parsing JSON lorsqu'un contenu JSON invalide est présent sur une réponse 2xx
+        throw new ScholarFindApiError({
+          status: response.status,
+          path: cleanPath,
+          code: 'INVALID_JSON_RESPONSE',
+          message: `Réponse JSON invalide reçue du serveur lors de l'appel à ${cleanPath}.`,
+        });
+      }
       parsed = null;
     }
   }

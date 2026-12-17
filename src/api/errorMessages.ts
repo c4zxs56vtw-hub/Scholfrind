@@ -66,6 +66,17 @@ export function formatApiErrorForUser(error: unknown): FormattedApiError {
     }
   }
 
+  if (error.code === 'INVALID_JSON_RESPONSE') {
+    return {
+      title: 'Réponse serveur inattendue',
+      message:
+        'Le serveur SCHOLARFIND a renvoyé une réponse illisible. Veuillez réessayer dans quelques instants.',
+      fieldErrors,
+      status: error.status,
+      code: error.code,
+    };
+  }
+
   if (error.code === 'FEATURE_NOT_AVAILABLE_YET') {
     return {
       title: 'Fonctionnalité non encore activée',

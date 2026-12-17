@@ -304,6 +304,7 @@ interface AppContextValue extends PersistedState {
     status?: number;
   }>;
   verifyCurrentStudentEmail: () => void;
+  clearAuthAfterPasswordReset: () => void;
   switchAuthorizedWorkspace: (
     targetRole: UserRole,
     organizationId?: string
@@ -1129,6 +1130,21 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       };
     });
     showToast('Adresse email vérifiée avec succès. Toutes les fonctionnalités de soumission sont débloquées.');
+  };
+
+  /**
+   * Nettoyage complet de la session en mémoire après réinitialisation réussie du mot de passe (FE-010C).
+   * Ne reconnecte jamais automatiquement l'utilisateur.
+   */
+  const clearAuthAfterPasswordReset = () => {
+    clearAccessToken();
+    setRealAccount(null);
+    setAuthSessionNotice(
+      'Votre mot de passe a été modifié et vos anciennes sessions ont été révoquées. Connectez-vous avec votre nouveau mot de passe.'
+    );
+    if (apiConfig.mode === 'mock') {
+      setState((prev) => ({ ...prev, isAuthenticated: false }));
+    }
   };
 
   /**
@@ -2821,6 +2837,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         authenticateUser,
         registerPublicStudentAccount,
         verifyCurrentStudentEmail,
+        clearAuthAfterPasswordReset,
         switchAuthorizedWorkspace,
         partnerRequests: state.partnerRequests || [],
         savePartnerOrganizationRequestDraft,

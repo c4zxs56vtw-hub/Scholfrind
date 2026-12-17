@@ -22,6 +22,7 @@ import {
   LoginPage,
   RegisterPage,
 } from './features/auth/AuthPages';
+import { EmailVerificationPage } from './features/auth/EmailVerificationViews';
 import {
   StudentDashboardPage,
   StudentEligibilityPage,
@@ -82,6 +83,10 @@ export default function App() {
             <Route path="/tarification" element={<PricingPage />} />
             <Route path="/connexion" element={<LoginPage />} />
             <Route path="/inscription" element={<RegisterPage />} />
+            <Route
+              path="/verification-email"
+              element={<EmailVerificationPage />}
+            />
             <Route
               path="/mot-de-passe-oublie"
               element={<ForgotPasswordPage initialStep="REQUEST" />}

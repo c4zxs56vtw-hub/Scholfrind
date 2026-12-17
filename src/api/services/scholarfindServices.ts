@@ -123,6 +123,10 @@ import {
 } from '../../types';
 import { evaluateScholarshipEligibility } from '../../features/eligibility/eligibilityEngine';
 import { buildRegisterStudentRequest } from '../../features/auth/authAndPartnerLogic';
+import {
+  GENERIC_RESEND_VERIFICATION_MESSAGE,
+  SF010C_PUBLIC_HTTP_POLICY,
+} from '../../features/auth/authRecoveryLogic';
 
 /**
  * Couche de services métier SCHOLARFIND alignée sur les 113 opérations (90 chemins)
@@ -1567,8 +1571,8 @@ export const authApiService = {
   },
 
   /**
-   * operationId: verifyEmail (périmètre SF-010C — BLOQUÉ en mode real jusqu'à FE-010C)
-   * POST /auth/verify-email
+   * operationId: verifyEmail (périmètre SF-010C — BLOQUÉ en mode real jusqu'à GATE D / SF-010C GREEN)
+   * POST /auth/verify-email -> 200 EmailVerificationResponse
    */
   async verifyEmailAddress(token: string): Promise<ApiEmailVerificationResponse | null> {
     const config = getApiRuntimeConfig();
@@ -1578,28 +1582,30 @@ export const authApiService = {
         method: 'POST',
         path: '/auth/verify-email',
         body: { token },
+        ...SF010C_PUBLIC_HTTP_POLICY,
       });
     }
     return null;
   },
 
   /**
-   * operationId: resendVerificationEmail (périmètre SF-010C — BLOQUÉ en mode real jusqu'à FE-010C)
-   * POST /auth/resend-verification
+   * operationId: resendVerificationEmail (périmètre SF-010C — BLOQUÉ en mode real jusqu'à GATE D / SF-010C GREEN)
+   * POST /auth/resend-verification -> 202 GenericAcceptedResponse (tolère corps vide)
    */
   async resendVerificationEmail(email: string): Promise<ApiGenericAcceptedResponse> {
     const config = getApiRuntimeConfig();
     if (config.mode === 'real') {
       assertBackendCapability('emailVerification', '/auth/resend-verification', 'SF-010C');
-      return executeHttpRequest<ApiGenericAcceptedResponse>({
+      const res = await executeHttpRequest<ApiGenericAcceptedResponse | undefined>({
         method: 'POST',
         path: '/auth/resend-verification',
-        body: { email },
+        body: { email: email.trim() },
+        ...SF010C_PUBLIC_HTTP_POLICY,
       });
+      return res ?? { message: GENERIC_RESEND_VERIFICATION_MESSAGE };
     }
     return {
-      message:
-        'Si cette adresse email est enregistrée et en attente de vérification, un nouveau lien de confirmation vous a été envoyé.',
+      message: GENERIC_RESEND_VERIFICATION_MESSAGE,
     };
   },
 
@@ -1661,29 +1667,25 @@ export const authApiService = {
   },
 
   /**
-   * operationId: requestPasswordReset (périmètre SF-010C — BLOQUÉ en mode real jusqu'à FE-010C)
-   * POST /auth/password/forgot
-   * RÈGLE DE SÉCURITÉ : Réponse générique (202 Accepted) qui ne révèle jamais si l'email existe.
+   * operationId: requestPasswordReset (périmètre SF-010C — BLOQUÉ en mode real jusqu'à GATE D / SF-010C GREEN)
+   * POST /auth/password/forgot -> 202 Accepted sans corps (réponse générique anti-énumération).
    */
-  async requestPasswordReset(email: string): Promise<{ message: string }> {
+  async requestPasswordReset(email: string): Promise<void> {
     const config = getApiRuntimeConfig();
     if (config.mode === 'real') {
       assertBackendCapability('passwordReset', '/auth/password/forgot', 'SF-010C');
-      return executeHttpRequest<{ message: string }>({
+      await executeHttpRequest<void>({
         method: 'POST',
         path: '/auth/password/forgot',
-        body: { email },
+        body: { email: email.trim() },
+        ...SF010C_PUBLIC_HTTP_POLICY,
       });
     }
-    return {
-      message:
-        'Si cette adresse email est associée à un compte SCHOLARFIND actif, un lien sécurisé de réinitialisation vous a été envoyé.',
-    };
   },
 
   /**
-   * operationId: resetPassword (périmètre SF-010C — BLOQUÉ en mode real jusqu'à FE-010C)
-   * POST /auth/password/reset
+   * operationId: resetPassword (périmètre SF-010C — BLOQUÉ en mode real jusqu'à GATE D / SF-010C GREEN)
+   * POST /auth/password/reset -> 204 No Content sans corps.
    */
   async resetPassword(token: string, newPassword: string): Promise<void> {
     const config = getApiRuntimeConfig();
@@ -1693,6 +1695,8 @@ export const authApiService = {
         method: 'POST',
         path: '/auth/password/reset',
         body: { token, newPassword },
+        responseType: 'void',
+        ...SF010C_PUBLIC_HTTP_POLICY,
       });
     }
   },

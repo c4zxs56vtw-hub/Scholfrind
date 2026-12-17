@@ -1,11 +1,12 @@
-import React, { useState } from 'react';
-import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
+import React, { useEffect, useRef, useState } from 'react';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
 import {
   AlertCircle,
   ArrowLeft,
   ArrowRight,
   Building2,
   CheckCircle2,
+  Clock,
   Eye,
   EyeOff,
   GraduationCap,
@@ -19,6 +20,11 @@ import {
   UserCheck,
   UserPlus,
 } from 'lucide-react';
+import { BACKEND_CAPABILITIES } from '../../api/apiConfig';
+import { formatApiErrorForUser } from '../../api/errorMessages';
+import { ScholarFindApiError } from '../../api/httpClient';
+import { authApiService } from '../../api/services/scholarfindServices';
+import { clearAccessToken } from '../../api/tokenStore';
 import { useApp } from '../../context/AppContext';
 import { UserAccount } from '../../types';
 import {
@@ -26,11 +32,25 @@ import {
   PasswordStrengthReport,
   resolveDefaultWorkspacePathForRole,
 } from './authAndPartnerLogic';
+import {
+  classifyRecoveryTokenError,
+  computeCooldownRemainingSeconds,
+  createSingleFlightGuard,
+  DEFAULT_RESEND_COOLDOWN_SECONDS,
+  extractAndSanitizeTokenFromSearch,
+  finalizePasswordResetSession,
+  GENERIC_FORGOT_PASSWORD_MESSAGE,
+  resolveMockRecoveryTokenScenario,
+  resolveNextCooldownSeconds,
+  validateEmailInput,
+  validatePasswordResetForm,
+} from './authRecoveryLogic';
+import { EmailVerificationPendingPanel } from './EmailVerificationViews';
 
 /**
  * En-tête minimaliste réutilisable pour les écrans d'authentification
  */
-const AuthBrandHeader: React.FC = () => (
+export const AuthBrandHeader: React.FC = () => (
   <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
     <Link
       to="/"
@@ -583,8 +603,7 @@ export const LoginPage: React.FC = () => {
 // 2. INTERFACE D'INSCRIPTION PUBLIQUE UNIQUE (/inscription)
 // ============================================================================
 export const RegisterPage: React.FC = () => {
-  const { apiConfig, registerPublicStudentAccount, verifyCurrentStudentEmail } = useApp();
-  const navigate = useNavigate();
+  const { apiConfig, registerPublicStudentAccount } = useApp();
   const isRealMode = apiConfig.mode === 'real';
 
   const [lastName, setLastName] = useState('');
@@ -603,7 +622,6 @@ export const RegisterPage: React.FC = () => {
     null
   );
   const [createdRealUser, setCreatedRealUser] = useState<UserAccount | null>(null);
-  const [resendConfirmation, setResendConfirmation] = useState(false);
 
   const strengthReport = evaluatePasswordStrength(password);
   const passwordsMatch =
@@ -678,136 +696,22 @@ export const RegisterPage: React.FC = () => {
     }
   };
 
-  const handleConfirmEmailVerification = (redirectToPartnerRequest = false) => {
-    verifyCurrentStudentEmail();
-    navigate(
-      redirectToPartnerRequest
-        ? '/etudiant/devenir-partenaire'
-        : '/etudiant/tableau-de-bord'
-    );
-  };
-
-  // Écran honnête après création réelle d'un compte étudiant (FE-010B — SF-010C non encore activé)
+  // Écran post-inscription unifié (FE-010C : email masqué, compte à rebours 60 s, conseil spams, honnêteté mode réel)
   if (isRealMode && createdRealUser) {
-    const activeWorkspace = createdRealUser.activeWorkspace || createdRealUser.role;
-    const workspacePath = resolveDefaultWorkspacePathForRole(activeWorkspace);
     return (
-      <div className="mx-auto max-w-2xl px-4 py-8 sm:py-10 sm:px-6">
-        <AuthBrandHeader />
-        <div
-          className="rounded-2xl border border-[#E2E8F4] bg-white p-5 sm:p-8 shadow-sm"
-          data-testid="real-registration-success-screen"
-        >
-          <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-[#DDF5EB] text-[#1F8A5C] mb-4">
-            <CheckCircle2 className="h-6 w-6" />
-          </div>
-          <span className="inline-flex items-center gap-1.5 rounded-md bg-[#DDF5EB] px-2.5 py-1 text-xs font-bold text-[#14533C]">
-            Compte créé et authentifié
-          </span>
-          <h1 className="mt-2.5 text-xl sm:text-2xl font-extrabold text-[#203454]">
-            Bienvenue sur SCHOLARFIND, {createdRealUser.fullName}
-          </h1>
-          <p className="mt-2 text-sm text-[#5A6E8C] leading-relaxed break-words">
-            Votre compte personnel (<span className="font-bold text-[#203454] break-all">{createdRealUser.email}</span>) a été enregistré par le backend avec le rôle{' '}
-            <span className="font-bold text-[#203454]">STUDENT</span> et votre profil académique privé par défaut.
-          </p>
-
-          <div className="mt-5 rounded-xl border border-[#DCE6F7] bg-[#F8FAFD] p-4 text-xs text-[#5A6E8C] space-y-1.5">
-            <p className="font-bold text-[#203454]">
-              Statut de vérification email : non vérifié (en attente de SF-010C)
-            </p>
-            <p>
-              Aucun email de vérification n’a été envoyé à ce stade : l’envoi SMTP et la validation par lien seront activés lors du déploiement du lot backend <code className="font-mono text-[#203454]">SF-010C</code>. Vous pouvez dès maintenant accéder à votre espace étudiant.
-            </p>
-          </div>
-
-          <div className="mt-6 flex flex-col sm:flex-row gap-3">
-            <button
-              type="button"
-              onClick={() => navigate(workspacePath, { replace: true })}
-              className="flex-1 min-h-[48px] inline-flex items-center justify-center gap-2 rounded-xl bg-[#3457D5] px-5 py-3 text-sm font-bold text-white shadow-sm hover:bg-[#2845B5] transition-colors cursor-pointer"
-            >
-              <span>Accéder à mon espace étudiant</span>
-              <ArrowRight className="h-4 w-4 shrink-0" />
-            </button>
-          </div>
-        </div>
-      </div>
+      <EmailVerificationPendingPanel
+        email={createdRealUser.email}
+        fullName={createdRealUser.fullName}
+      />
     );
   }
 
-  // Écran de vérification de l'adresse email après inscription
   if (verificationStepEmail) {
     return (
-      <div className="mx-auto max-w-2xl px-4 py-8 sm:py-10 sm:px-6">
-        <AuthBrandHeader />
-        <div
-          className="rounded-2xl border border-[#E2E8F4] bg-white p-5 sm:p-8 shadow-sm"
-          data-testid="email-verification-screen"
-        >
-          <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-[#DDF5EB] text-[#1F8A5C] mb-4">
-            <Mail className="h-6 w-6" />
-          </div>
-          <span className="inline-flex items-center gap-1.5 rounded-md bg-[#EBF0FF] px-2.5 py-1 text-xs font-bold text-[#3457D5]">
-            Vérification de votre adresse email
-          </span>
-          <h1 className="mt-2.5 text-xl sm:text-2xl font-extrabold text-[#203454]">
-            Confirmez votre adresse email
-          </h1>
-          <p className="mt-2 text-sm text-[#5A6E8C] leading-relaxed break-words">
-            Votre compte personnel a été créé avec le rôle{' '}
-            <span className="font-bold text-[#203454]">STUDENT (Étudiant)</span>. Un
-            email contenant un lien de confirmation a été envoyé à{' '}
-            <span className="font-bold text-[#203454] break-all">{verificationStepEmail}</span>.
-          </p>
-
-          <div className="mt-5 rounded-xl border border-[#DCE6F7] bg-[#F8FAFD] p-4 text-xs text-[#5A6E8C] space-y-2">
-            <p className="font-bold text-[#203454]">
-              Environnement de démonstration SCHOLARFIND :
-            </p>
-            <p>
-              Lorsque le backend Java Spring Boot prend en charge la vérification par jeton SMTP, le clic sur le lien reçu active définitivement l’adresse email. Vous pouvez valider cette étape immédiatement ci-dessous :
-            </p>
-          </div>
-
-          {resendConfirmation && (
-            <div className="mt-4 rounded-xl border border-[#B8E6D4] bg-[#DDF5EB]/60 p-3 text-xs font-semibold text-[#156341] break-words">
-              Un nouveau lien de vérification a été envoyé à {verificationStepEmail}.
-            </div>
-          )}
-
-          <div className="mt-6 flex flex-col sm:flex-row gap-3">
-            <button
-              type="button"
-              onClick={() => handleConfirmEmailVerification(false)}
-              className="flex-1 min-h-[48px] inline-flex items-center justify-center gap-2 rounded-xl bg-[#3457D5] px-5 py-3 text-sm font-bold text-white shadow-sm hover:bg-[#2845B5] transition-colors cursor-pointer"
-            >
-              <CheckCircle2 className="h-4 w-4 shrink-0" />
-              <span>Valider mon email et accéder à mon espace</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => handleConfirmEmailVerification(true)}
-              className="min-h-[48px] inline-flex items-center justify-center gap-2 rounded-xl border border-[#E2E8F4] bg-white px-4 py-3 text-xs font-bold text-[#203454] hover:border-[#3457D5] hover:text-[#3457D5] transition-colors cursor-pointer"
-            >
-              <Building2 className="h-4 w-4 text-[#3457D5] shrink-0" />
-              <span>Soumettre une demande organisme partenaire</span>
-            </button>
-          </div>
-
-          <div className="mt-5 border-t border-[#E2E8F4] pt-4 flex flex-wrap items-center justify-between gap-2 text-xs text-[#5A6E8C]">
-            <span>Vous n’avez pas reçu l’email ?</span>
-            <button
-              type="button"
-              onClick={() => setResendConfirmation(true)}
-              className="min-h-[40px] inline-flex items-center gap-1.5 font-bold text-[#3457D5] hover:underline cursor-pointer"
-            >
-              <RefreshCw className="h-3.5 w-3.5 shrink-0" />
-              <span>Renvoyer l’email de vérification</span>
-            </button>
-          </div>
-        </div>
-      </div>
+      <EmailVerificationPendingPanel
+        email={verificationStepEmail}
+        fullName={`${firstName.trim()} ${lastName.trim()}`.trim() || undefined}
+      />
     );
   }
 
@@ -1110,25 +1014,91 @@ export const RegisterPage: React.FC = () => {
 export const ForgotPasswordPage: React.FC<{
   initialStep?: 'REQUEST' | 'RESET';
 }> = ({ initialStep = 'REQUEST' }) => {
-  const { apiConfig } = useApp();
+  const { apiConfig, clearAuthAfterPasswordReset } = useApp();
+  const location = useLocation();
   const isRealMode = apiConfig.mode === 'real';
-  const [searchParams] = useSearchParams();
-  const hasTokenInUrl = Boolean(searchParams.get('token'));
+  const isRealResetEnabled = BACKEND_CAPABILITIES.passwordReset;
 
   const [step, setStep] = useState<
     'REQUEST_FORM' | 'LINK_SENT' | 'NEW_PASSWORD_FORM' | 'RESET_CONFIRMED'
-  >(initialStep === 'RESET' || hasTokenInUrl ? 'NEW_PASSWORD_FORM' : 'REQUEST_FORM');
+  >(initialStep === 'RESET' ? 'NEW_PASSWORD_FORM' : 'REQUEST_FORM');
 
+  const [resetToken, setResetToken] = useState<string | null>(null);
   const [email, setEmail] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
-  const [showPassword, setShowPassword] = useState(false);
+  const [showNewPassword, setShowNewPassword] = useState(false);
+  const [showConfirmPassword, setShowConfirmPassword] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [fieldErrors, setFieldErrors] = useState<{
+    newPassword?: string;
+    confirmPassword?: string;
+  }>({});
+  const [cooldownUntilMs, setCooldownUntilMs] = useState<number | null>(null);
+  const [remainingSeconds, setRemainingSeconds] = useState<number>(0);
+  const [confirmationTitle, setConfirmationTitle] = useState(
+    'Votre mot de passe a été modifié avec succès'
+  );
+  const [sessionsRevokedNotice, setSessionsRevokedNotice] = useState(
+    'Par mesure de sécurité, toutes vos anciennes sessions actives ont été révoquées. Connectez-vous avec votre nouveau mot de passe.'
+  );
+
+  const tokenExtractedRef = useRef(false);
+  const forgotGuardRef = useRef(createSingleFlightGuard());
+  const resetGuardRef = useRef(createSingleFlightGuard());
+  const stepHeadingRef = useRef<HTMLHeadingElement>(null);
+
+  // Extraction idempotente + nettoyage immédiat du `?token=` de l'URL (zéro stockage persistant)
+  useEffect(() => {
+    if (tokenExtractedRef.current) return;
+    tokenExtractedRef.current = true;
+
+    const extracted = extractAndSanitizeTokenFromSearch(
+      location.search,
+      location.pathname
+    );
+    if (extracted.hadToken && typeof window !== 'undefined' && window.history?.replaceState) {
+      window.history.replaceState(null, '', extracted.cleanUrl);
+    }
+
+    if (extracted.token) {
+      setResetToken(extracted.token);
+      setStep('NEW_PASSWORD_FORM');
+    } else if (initialStep === 'RESET') {
+      setStep('NEW_PASSWORD_FORM');
+    }
+  }, [initialStep, location.pathname, location.search]);
+
+  useEffect(() => {
+    if (cooldownUntilMs === null) {
+      setRemainingSeconds(0);
+      return;
+    }
+    const tick = () => {
+      const rem = computeCooldownRemainingSeconds(cooldownUntilMs, Date.now());
+      setRemainingSeconds(rem);
+      if (rem <= 0) setCooldownUntilMs(null);
+    };
+    tick();
+    const timer = window.setInterval(tick, 1000);
+    return () => window.clearInterval(timer);
+  }, [cooldownUntilMs]);
+
+  useEffect(() => {
+    if (step === 'LINK_SENT' || step === 'RESET_CONFIRMED') {
+      stepHeadingRef.current?.focus();
+    }
+  }, [step]);
 
   const strengthReport = evaluatePasswordStrength(newPassword);
+  const passwordsMatch =
+    newPassword.length > 0 &&
+    confirmPassword.length > 0 &&
+    newPassword === confirmPassword;
 
-  if (isRealMode) {
+  // En mode API réel tant que SF-010C n'est pas activé : aucune requête réseau, aucun succès simulé
+  if (isRealMode && !isRealResetEnabled) {
     return (
       <div className="mx-auto max-w-xl px-4 py-8 sm:py-10 sm:px-6">
         <AuthBrandHeader />
@@ -1168,56 +1138,139 @@ export const ForgotPasswordPage: React.FC<{
     );
   }
 
-  const handleRequestSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const executeForgotPasswordRequest = async () => {
+    if (remainingSeconds > 0 || !forgotGuardRef.current.tryAcquire()) return;
     setErrorMsg(null);
-    const cleanEmail = email.trim();
 
-    if (!cleanEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
-      setErrorMsg('Veuillez saisir une adresse email au format valide.');
+    const validation = validateEmailInput(email);
+    if (!validation.valid) {
+      setErrorMsg(validation.error || 'Veuillez saisir une adresse email valide.');
+      forgotGuardRef.current.release();
       return;
     }
 
     setIsSubmitting(true);
     try {
-      // Mode démonstration FE-005 : l'appel réel POST /auth/password/forgot est réservé à FE-010C
+      if (isRealMode) {
+        await authApiService.requestPasswordReset(email.trim());
+      }
+      const nextSec = resolveNextCooldownSeconds(undefined, DEFAULT_RESEND_COOLDOWN_SECONDS);
+      setCooldownUntilMs(Date.now() + nextSec * 1000);
       setStep('LINK_SENT');
+    } catch (err) {
+      const formatted = formatApiErrorForUser(err);
+      setErrorMsg(formatted.message);
+      if (formatted.retryAfterSeconds && formatted.retryAfterSeconds > 0) {
+        const nextSec = resolveNextCooldownSeconds(
+          formatted.retryAfterSeconds,
+          DEFAULT_RESEND_COOLDOWN_SECONDS
+        );
+        setCooldownUntilMs(Date.now() + nextSec * 1000);
+      }
     } finally {
       setIsSubmitting(false);
+      forgotGuardRef.current.release();
     }
+  };
+
+  const handleRequestSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    await executeForgotPasswordRequest();
   };
 
   const handleResetPasswordSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!resetGuardRef.current.tryAcquire()) return;
     setErrorMsg(null);
+    setFieldErrors({});
 
-    if (!strengthReport.isAcceptable) {
+    if (!resetToken) {
       setErrorMsg(
-        'Veuillez choisir un mot de passe d’au moins 8 caractères respectant les critères de robustesse.'
+        'Le lien de réinitialisation est incomplet ou expiré. Veuillez effectuer une nouvelle demande.'
       );
+      resetGuardRef.current.release();
       return;
     }
 
-    if (newPassword !== confirmPassword) {
-      setErrorMsg('La confirmation du mot de passe ne correspond pas.');
+    const validation = validatePasswordResetForm({ newPassword, confirmPassword });
+    if (!validation.valid) {
+      setFieldErrors(validation.fieldErrors);
+      setErrorMsg(validation.error || 'Veuillez vérifier votre nouveau mot de passe.');
+      resetGuardRef.current.release();
       return;
     }
 
     setIsSubmitting(true);
     try {
-      // Mode démonstration FE-005 : l'appel réel POST /auth/password/reset est réservé à FE-010C
+      if (isRealMode) {
+        await authApiService.resetPassword(resetToken, newPassword);
+      } else {
+        const scenario = resolveMockRecoveryTokenScenario(resetToken);
+        if (scenario.outcome !== 'SUCCESS') {
+          const mockErrors: Record<Exclude<typeof scenario.outcome, 'SUCCESS'>, ScholarFindApiError> = {
+            EXPIRED: new ScholarFindApiError({
+              status: 400,
+              path: '/api/v1/auth/password/reset',
+              code: 'TOKEN_EXPIRED',
+              message: 'Password reset token has expired',
+            }),
+            INVALID: new ScholarFindApiError({
+              status: 400,
+              path: '/api/v1/auth/password/reset',
+              code: 'VALIDATION_ERROR',
+              message: 'Invalid password reset token',
+            }),
+            ALREADY_USED: new ScholarFindApiError({
+              status: 400,
+              path: '/api/v1/auth/password/reset',
+              code: 'TOKEN_ALREADY_USED',
+              message: 'Password reset token already consumed',
+            }),
+            RATE_LIMITED: new ScholarFindApiError({
+              status: 429,
+              path: '/api/v1/auth/password/reset',
+              code: 'TOO_MANY_REQUESTS',
+              message: 'Too many requests',
+              retryAfterSeconds: scenario.retryAfterSeconds || 60,
+            }),
+            SERVICE_UNAVAILABLE: new ScholarFindApiError({
+              status: 503,
+              path: '/api/v1/auth/password/reset',
+              code: 'BACKEND_UNREACHABLE',
+              message: 'Service unavailable',
+              isNetworkError: true,
+            }),
+          };
+          throw mockErrors[scenario.outcome];
+        }
+      }
+
+      // Nettoyage immédiat de la session mémoire (jamais de reconnexion automatique)
+      const finalized = finalizePasswordResetSession({
+        clearToken: clearAccessToken,
+      });
+      clearAuthAfterPasswordReset();
+      setResetToken(null);
+      setNewPassword('');
+      setConfirmPassword('');
+      setConfirmationTitle(finalized.confirmationTitle);
+      setSessionsRevokedNotice(finalized.sessionsRevokedNotice);
       setStep('RESET_CONFIRMED');
+    } catch (err) {
+      const classified = classifyRecoveryTokenError(err);
+      setErrorMsg(classified.message);
     } finally {
       setIsSubmitting(false);
+      resetGuardRef.current.release();
     }
   };
 
   return (
-    <div className="mx-auto max-w-xl px-4 py-8 sm:py-10 sm:px-6">
+    <div className="mx-auto max-w-xl px-4 py-6 sm:py-10 sm:px-6">
       <AuthBrandHeader />
 
       <div className="rounded-2xl border border-[#E2E8F4] bg-white p-5 sm:p-8 shadow-sm">
-        {/* ÉTAPE 1 : Demande de réinitialisation */}
+        {/* ÉTAPE 1 : Demande de réinitialisation (/mot-de-passe-oublie) */}
         {step === 'REQUEST_FORM' && (
           <div>
             <span className="inline-flex items-center gap-1.5 rounded-md bg-[#EBF0FF] px-2.5 py-1 text-xs font-bold text-[#3457D5]">
@@ -1227,7 +1280,7 @@ export const ForgotPasswordPage: React.FC<{
               Mot de passe oublié ?
             </h1>
             <p className="mt-1 text-sm text-[#5A6E8C]">
-              Saisissez l’adresse email associée à votre compte pour recevoir un lien sécurisé de réinitialisation.
+              Saisissez l’adresse email associée à votre compte pour recevoir les instructions de réinitialisation.
             </p>
 
             {errorMsg && (
@@ -1253,28 +1306,37 @@ export const ForgotPasswordPage: React.FC<{
                   <input
                     id="forgot-email"
                     type="email"
+                    autoComplete="email"
+                    inputMode="email"
                     required
                     value={email}
                     onChange={(e) => setEmail(e.target.value)}
                     placeholder="votre.email@universite.cm"
-                    className="w-full min-h-[44px] rounded-xl border border-[#E2E8F4] bg-[#F8FAFD] pl-10 pr-3.5 py-2.5 text-sm text-[#203454] focus:border-[#3457D5] focus:bg-white focus:outline-none"
+                    className="w-full min-h-[44px] rounded-xl border border-[#E2E8F4] bg-[#F8FAFD] pl-10 pr-3.5 py-2.5 text-sm text-[#253047] focus:border-[#3457D5] focus:bg-white focus:outline-none"
                   />
                 </div>
               </div>
 
               <button
                 type="submit"
-                disabled={isSubmitting}
-                className="w-full min-h-[48px] inline-flex items-center justify-center gap-2 rounded-xl bg-[#3457D5] px-5 py-3 text-sm font-bold text-white shadow-sm hover:bg-[#2845B5] disabled:opacity-60 transition-colors cursor-pointer"
+                disabled={isSubmitting || remainingSeconds > 0}
+                className="w-full min-h-[48px] inline-flex items-center justify-center gap-2 rounded-xl bg-[#3457D5] px-5 py-3 text-sm font-bold text-white shadow-sm hover:bg-[#2845B5] disabled:opacity-60 disabled:cursor-not-allowed transition-colors motion-reduce:transition-none cursor-pointer"
               >
                 {isSubmitting ? (
                   <>
-                    <Loader2 className="h-4 w-4 animate-spin" />
-                    Envoi de la demande...
+                    <Loader2 className="h-4 w-4 animate-spin motion-reduce:animate-none" />
+                    <span>Envoi de la demande…</span>
+                  </>
+                ) : remainingSeconds > 0 ? (
+                  <>
+                    <Clock className="h-4 w-4" />
+                    <span className="tabular-nums">
+                      Patienter {remainingSeconds} s
+                    </span>
                   </>
                 ) : (
                   <>
-                    Envoyer le lien de réinitialisation
+                    <span>Envoyer le lien de réinitialisation</span>
                     <ArrowRight className="h-4 w-4" />
                   </>
                 )}
@@ -1284,14 +1346,14 @@ export const ForgotPasswordPage: React.FC<{
             <div className="mt-6 border-t border-[#E2E8F4] pt-4 flex flex-wrap items-center justify-between gap-2 text-xs">
               <Link
                 to="/connexion"
-                className="min-h-[40px] inline-flex items-center gap-1.5 font-bold text-[#5A6E8C] hover:text-[#203454]"
+                className="min-h-[44px] inline-flex items-center gap-1.5 font-bold text-[#5A6E8C] hover:text-[#203454]"
               >
                 <ArrowLeft className="h-3.5 w-3.5" />
-                Retour à la connexion
+                <span>Retour à la connexion</span>
               </Link>
               <Link
                 to="/inscription"
-                className="min-h-[40px] inline-flex items-center font-bold text-[#3457D5] hover:underline"
+                className="min-h-[44px] inline-flex items-center font-bold text-[#3457D5] hover:underline"
               >
                 Créer un compte
               </Link>
@@ -1299,62 +1361,135 @@ export const ForgotPasswordPage: React.FC<{
           </div>
         )}
 
-        {/* ÉTAPE 2 : Confirmation de l'envoi du lien (anti-énumération) */}
+        {/* ÉTAPE 2 : Confirmation générique anti-énumération */}
         {step === 'LINK_SENT' && (
-          <div data-testid="password-reset-link-sent">
-            <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-[#DDF5EB] text-[#1F8A5C] mb-4">
-              <Mail className="h-6 w-6" />
+          <div data-testid="password-reset-link-sent" className="space-y-4">
+            <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-[#DDF5EB] text-[#1F8A5C]">
+              <Mail className="h-6 w-6" aria-hidden="true" />
             </div>
-            <h1 className="text-xl font-extrabold text-[#203454]">
-              Demande de réinitialisation prise en compte
-            </h1>
-            <p className="mt-2 text-sm text-[#5A6E8C] leading-relaxed">
-              Si un compte SCHOLARFIND correspond à l’adresse saisie, un email contenant un lien temporaire de réinitialisation vient d’être envoyé.
-            </p>
-            <div className="mt-4 rounded-xl border border-[#E2E8F4] bg-[#F8FAFD] p-3.5 text-xs text-[#5A6E8C]">
-              <span className="font-bold text-[#203454] block mb-1">
-                Protection de la confidentialité :
-              </span>
-              Conformément aux bonnes pratiques de sécurité et au contrat OpenAPI 1.1 (
-              <code className="font-mono text-[11px]">POST /auth/password/forgot</code>), cette page ne divulgue jamais publiquement si une adresse email est enregistrée ou non.
+            <div className="space-y-2">
+              {!isRealMode && (
+                <span className="inline-flex items-center rounded-md bg-[#EBF0FF] px-2.5 py-1 text-[11px] font-bold text-[#3457D5]">
+                  Simulation mode démonstration
+                </span>
+              )}
+              <h1
+                ref={stepHeadingRef}
+                tabIndex={-1}
+                className="text-xl font-extrabold text-[#203454] focus:outline-none"
+              >
+                Demande prise en compte
+              </h1>
+              <p className="text-sm text-[#5A6E8C] leading-relaxed">
+                {GENERIC_FORGOT_PASSWORD_MESSAGE}
+              </p>
             </div>
 
-            <div className="mt-6 space-y-2.5">
+            {errorMsg && (
+              <div
+                role="alert"
+                className="flex items-start gap-2 rounded-xl border border-[#F5C2C2] bg-[#FCE8E8] p-3 text-xs text-[#9E2A2A]"
+              >
+                <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" />
+                <span>{errorMsg}</span>
+              </div>
+            )}
+
+            <div className="rounded-xl border border-[#E2E8F4] bg-[#F8FAFD] p-3.5 text-xs text-[#5A6E8C]">
+              Pensez à vérifier votre dossier <strong className="text-[#203454]">Courriers indésirables (Spam)</strong> si le message n’apparaît pas sous quelques minutes.
+            </div>
+
+            <div className="space-y-2.5 pt-1">
               <button
                 type="button"
-                onClick={() => setStep('NEW_PASSWORD_FORM')}
-                className="w-full min-h-[48px] inline-flex items-center justify-center gap-2 rounded-xl bg-[#3457D5] px-5 py-3 text-xs font-bold text-white shadow-sm hover:bg-[#2845B5] transition-colors cursor-pointer"
+                onClick={executeForgotPasswordRequest}
+                disabled={isSubmitting || remainingSeconds > 0}
+                data-testid="resend-forgot-password-btn"
+                className="w-full min-h-[48px] inline-flex items-center justify-center gap-2 rounded-xl border border-[#E2E8F4] bg-white px-4 py-2.5 text-xs font-bold text-[#203454] hover:border-[#3457D5] hover:text-[#3457D5] disabled:opacity-60 disabled:cursor-not-allowed transition-colors motion-reduce:transition-none cursor-pointer"
               >
-                <KeyRound className="h-4 w-4 shrink-0" />
-                <span>Saisir un nouveau mot de passe (ouvrir le lien de réinitialisation)</span>
+                {remainingSeconds > 0 ? (
+                  <>
+                    <Clock className="h-4 w-4 text-[#3457D5]" />
+                    <span className="tabular-nums">
+                      Renvoyer la demande dans {remainingSeconds} s
+                    </span>
+                  </>
+                ) : (
+                  <>
+                    <RefreshCw className="h-4 w-4" />
+                    <span>Renvoyer la demande</span>
+                  </>
+                )}
               </button>
+
+              {!isRealMode && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setResetToken('demo-valid');
+                    setErrorMsg(null);
+                    setStep('NEW_PASSWORD_FORM');
+                  }}
+                  className="w-full min-h-[48px] inline-flex items-center justify-center gap-2 rounded-xl bg-[#3457D5] px-5 py-3 text-xs font-bold text-white shadow-sm hover:bg-[#2845B5] transition-colors cursor-pointer"
+                >
+                  <KeyRound className="h-4 w-4 shrink-0" />
+                  <span>Ouvrir le formulaire de réinitialisation (simulation)</span>
+                </button>
+              )}
+
               <Link
                 to="/connexion"
-                className="w-full min-h-[44px] inline-flex items-center justify-center gap-1.5 rounded-xl border border-[#E2E8F4] bg-white px-4 py-2.5 text-xs font-bold text-[#5A6E8C] hover:text-[#203454]"
+                className="w-full min-h-[44px] inline-flex items-center justify-center gap-1.5 rounded-xl border border-[#E2E8F4] bg-[#F8FAFD] px-4 py-2.5 text-xs font-bold text-[#5A6E8C] hover:text-[#203454]"
               >
-                Retour à la page de connexion
+                <ArrowLeft className="h-3.5 w-3.5" />
+                <span>Retour à la connexion</span>
               </Link>
             </div>
           </div>
         )}
 
-        {/* ÉTAPE 3 : Saisie d'un nouveau mot de passe */}
+        {/* ÉTAPE 3 : Réinitialisation du mot de passe (/reinitialiser-mot-de-passe) */}
         {step === 'NEW_PASSWORD_FORM' && (
-          <div data-testid="new-password-form">
-            <span className="inline-flex items-center gap-1.5 rounded-md bg-[#EBF0FF] px-2.5 py-1 text-xs font-bold text-[#3457D5]">
-              <Lock className="h-3.5 w-3.5" /> Nouveau mot de passe
-            </span>
-            <h1 className="mt-2.5 text-xl sm:text-2xl font-extrabold text-[#203454]">
-              Définir votre nouveau mot de passe
-            </h1>
-            <p className="mt-1 text-sm text-[#5A6E8C]">
-              Choisissez un mot de passe robuste que vous n’avez pas utilisé précédemment.
-            </p>
+          <div data-testid="new-password-form" className="space-y-4">
+            <div>
+              <span className="inline-flex items-center gap-1.5 rounded-md bg-[#EBF0FF] px-2.5 py-1 text-xs font-bold text-[#3457D5]">
+                <Lock className="h-3.5 w-3.5" /> Nouveau mot de passe
+              </span>
+              <h1 className="mt-2.5 text-xl sm:text-2xl font-extrabold text-[#203454]">
+                Réinitialiser votre mot de passe
+              </h1>
+              <p className="mt-1 text-sm text-[#5A6E8C]">
+                Choisissez un mot de passe robuste d’au moins 8 caractères.
+              </p>
+            </div>
+
+            {!resetToken && (
+              <div
+                role="alert"
+                data-testid="reset-token-missing-alert"
+                className="rounded-xl border border-[#F5C2C2] bg-[#FCE8E8] p-3.5 text-xs text-[#9E2A2A] space-y-2"
+              >
+                <div className="flex items-start gap-2 font-bold">
+                  <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" />
+                  <span>Lien de réinitialisation manquant ou invalide</span>
+                </div>
+                <p>
+                  Pour définir un nouveau mot de passe, ouvrez le lien reçu par email ou demandez un nouveau lien.
+                </p>
+                <Link
+                  to="/mot-de-passe-oublie"
+                  className="inline-flex items-center gap-1 font-bold text-[#3457D5] hover:underline"
+                >
+                  <span>Demander un nouveau lien</span>
+                  <ArrowRight className="h-3.5 w-3.5" />
+                </Link>
+              </div>
+            )}
 
             {errorMsg && (
               <div
                 role="alert"
-                className="mt-4 flex items-start gap-2 rounded-xl border border-[#F5C2C2] bg-[#FCE8E8] p-3 text-xs text-[#9E2A2A]"
+                className="flex items-start gap-2 rounded-xl border border-[#F5C2C2] bg-[#FCE8E8] p-3 text-xs text-[#9E2A2A]"
               >
                 <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" />
                 <span>{errorMsg}</span>
@@ -1364,7 +1499,7 @@ export const ForgotPasswordPage: React.FC<{
             <form
               onSubmit={handleResetPasswordSubmit}
               noValidate
-              className="mt-5 space-y-4"
+              className="space-y-4"
             >
               <div>
                 <label
@@ -1377,30 +1512,45 @@ export const ForgotPasswordPage: React.FC<{
                   <KeyRound className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 h-4 w-4 text-[#5A6E8C]" />
                   <input
                     id="reset-new-password"
-                    type={showPassword ? 'text' : 'password'}
+                    type={showNewPassword ? 'text' : 'password'}
+                    autoComplete="new-password"
                     required
                     value={newPassword}
-                    onChange={(e) => setNewPassword(e.target.value)}
+                    onChange={(e) => {
+                      setNewPassword(e.target.value);
+                      if (fieldErrors.newPassword) {
+                        setFieldErrors((prev) => ({ ...prev, newPassword: undefined }));
+                      }
+                    }}
                     placeholder="Au moins 8 caractères"
-                    className="w-full min-h-[44px] rounded-xl border border-[#E2E8F4] bg-[#F8FAFD] pl-10 pr-12 py-2.5 text-sm text-[#203454] focus:border-[#3457D5] focus:bg-white focus:outline-none"
+                    className={`w-full min-h-[44px] rounded-xl border pl-10 pr-12 py-2.5 text-sm text-[#253047] focus:bg-white focus:outline-none ${
+                      fieldErrors.newPassword
+                        ? 'border-[#C93B3B] bg-[#FFF8F8]'
+                        : 'border-[#E2E8F4] bg-[#F8FAFD] focus:border-[#3457D5]'
+                    }`}
                   />
                   <button
                     type="button"
-                    onClick={() => setShowPassword((prev) => !prev)}
+                    onClick={() => setShowNewPassword((prev) => !prev)}
                     aria-label={
-                      showPassword
-                        ? 'Masquer le mot de passe'
-                        : 'Afficher le mot de passe'
+                      showNewPassword
+                        ? 'Masquer le nouveau mot de passe'
+                        : 'Afficher le nouveau mot de passe'
                     }
                     className="absolute right-1 top-1/2 -translate-y-1/2 min-w-[44px] min-h-[44px] flex items-center justify-center rounded-lg text-[#5A6E8C] hover:bg-[#EBF0FF] hover:text-[#3457D5] cursor-pointer"
                   >
-                    {showPassword ? (
+                    {showNewPassword ? (
                       <EyeOff className="h-4 w-4" />
                     ) : (
                       <Eye className="h-4 w-4" />
                     )}
                   </button>
                 </div>
+                {fieldErrors.newPassword && (
+                  <p className="mt-1 text-xs font-medium text-[#C93B3B]">
+                    {fieldErrors.newPassword}
+                  </p>
+                )}
                 <PasswordStrengthIndicator report={strengthReport} />
               </div>
 
@@ -1411,56 +1561,151 @@ export const ForgotPasswordPage: React.FC<{
                 >
                   Confirmer le nouveau mot de passe *
                 </label>
-                <input
-                  id="reset-confirm-password"
-                  type={showPassword ? 'text' : 'password'}
-                  required
-                  value={confirmPassword}
-                  onChange={(e) => setConfirmPassword(e.target.value)}
-                  placeholder="Ressaisissez le nouveau mot de passe"
-                  className="w-full min-h-[44px] rounded-xl border border-[#E2E8F4] bg-[#F8FAFD] px-3.5 py-2.5 text-sm text-[#203454] focus:border-[#3457D5] focus:bg-white focus:outline-none"
-                />
+                <div className="relative">
+                  <KeyRound className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 h-4 w-4 text-[#5A6E8C]" />
+                  <input
+                    id="reset-confirm-password"
+                    type={showConfirmPassword ? 'text' : 'password'}
+                    autoComplete="new-password"
+                    required
+                    value={confirmPassword}
+                    onChange={(e) => {
+                      setConfirmPassword(e.target.value);
+                      if (fieldErrors.confirmPassword) {
+                        setFieldErrors((prev) => ({
+                          ...prev,
+                          confirmPassword: undefined,
+                        }));
+                      }
+                    }}
+                    placeholder="Ressaisissez le nouveau mot de passe"
+                    className={`w-full min-h-[44px] rounded-xl border pl-10 pr-12 py-2.5 text-sm text-[#253047] focus:bg-white focus:outline-none ${
+                      fieldErrors.confirmPassword ||
+                      (confirmPassword.length > 0 && !passwordsMatch)
+                        ? 'border-[#C93B3B] bg-[#FFF8F8]'
+                        : 'border-[#E2E8F4] bg-[#F8FAFD] focus:border-[#3457D5]'
+                    }`}
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowConfirmPassword((prev) => !prev)}
+                    aria-label={
+                      showConfirmPassword
+                        ? 'Masquer la confirmation du mot de passe'
+                        : 'Afficher la confirmation du mot de passe'
+                    }
+                    className="absolute right-1 top-1/2 -translate-y-1/2 min-w-[44px] min-h-[44px] flex items-center justify-center rounded-lg text-[#5A6E8C] hover:bg-[#EBF0FF] hover:text-[#3457D5] cursor-pointer"
+                  >
+                    {showConfirmPassword ? (
+                      <EyeOff className="h-4 w-4" />
+                    ) : (
+                      <Eye className="h-4 w-4" />
+                    )}
+                  </button>
+                </div>
+                {(fieldErrors.confirmPassword ||
+                  (confirmPassword.length > 0 && !passwordsMatch)) && (
+                  <p className="mt-1 text-xs font-medium text-[#C93B3B]">
+                    {fieldErrors.confirmPassword ||
+                      'La confirmation du mot de passe ne correspond pas.'}
+                  </p>
+                )}
               </div>
 
               <button
                 type="submit"
-                disabled={isSubmitting}
-                className="w-full min-h-[48px] inline-flex items-center justify-center gap-2 rounded-xl bg-[#3457D5] px-5 py-3 text-sm font-bold text-white shadow-sm hover:bg-[#2845B5] disabled:opacity-60 transition-colors cursor-pointer"
+                disabled={isSubmitting || !resetToken}
+                className="w-full min-h-[48px] inline-flex items-center justify-center gap-2 rounded-xl bg-[#3457D5] px-5 py-3 text-sm font-bold text-white shadow-sm hover:bg-[#2845B5] disabled:opacity-60 disabled:cursor-not-allowed transition-colors motion-reduce:transition-none cursor-pointer"
               >
                 {isSubmitting ? (
                   <>
-                    <Loader2 className="h-4 w-4 animate-spin" />
-                    Mise à jour du mot de passe...
+                    <Loader2 className="h-4 w-4 animate-spin motion-reduce:animate-none" />
+                    <span>Réinitialisation en cours…</span>
                   </>
                 ) : (
                   <>
-                    Enregistrer le nouveau mot de passe
+                    <span>Réinitialiser mon mot de passe</span>
                     <CheckCircle2 className="h-4 w-4" />
                   </>
                 )}
               </button>
             </form>
+
+            {!isRealMode && (
+              <div className="border-t border-[#E2E8F4] pt-4 space-y-2">
+                <p className="text-[11px] font-semibold uppercase tracking-wider text-[#69768C]">
+                  Simulation de jeton (mode démonstration uniquement)
+                </p>
+                <div className="flex flex-wrap gap-1.5">
+                  {[
+                    { label: 'Jeton valide', token: 'demo-valid' },
+                    { label: 'Expiré', token: 'demo-expired' },
+                    { label: 'Invalide', token: 'demo-invalid' },
+                    { label: 'Déjà utilisé', token: 'demo-used' },
+                    { label: '429 Limité', token: 'demo-rate-limit' },
+                  ].map((item) => (
+                    <button
+                      key={item.token}
+                      type="button"
+                      onClick={() => {
+                        setResetToken(item.token);
+                        setErrorMsg(null);
+                      }}
+                      className={`min-h-[36px] rounded-lg border px-2.5 py-1 text-[11px] font-semibold transition-colors cursor-pointer ${
+                        resetToken === item.token
+                          ? 'border-[#3457D5] bg-[#EBF0FF] text-[#3457D5]'
+                          : 'border-[#E2E8F4] bg-[#F8FAFD] text-[#253047] hover:border-[#3457D5]'
+                      }`}
+                    >
+                      {item.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            <div className="border-t border-[#E2E8F4] pt-4 flex flex-wrap items-center justify-between gap-2 text-xs">
+              <Link
+                to="/connexion"
+                className="min-h-[44px] inline-flex items-center gap-1.5 font-bold text-[#5A6E8C] hover:text-[#203454]"
+              >
+                <ArrowLeft className="h-3.5 w-3.5" />
+                <span>Retour à la connexion</span>
+              </Link>
+              <Link
+                to="/mot-de-passe-oublie"
+                className="min-h-[44px] inline-flex items-center font-bold text-[#3457D5] hover:underline"
+              >
+                Demander un nouveau lien
+              </Link>
+            </div>
           </div>
         )}
 
-        {/* ÉTAPE 4 : Confirmation de la réinitialisation */}
+        {/* ÉTAPE 4 : Confirmation finale du changement de mot de passe */}
         {step === 'RESET_CONFIRMED' && (
-          <div data-testid="password-reset-confirmed">
-            <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-[#DDF5EB] text-[#1F8A5C] mb-4">
-              <CheckCircle2 className="h-6 w-6" />
+          <div data-testid="password-reset-confirmed" className="space-y-4">
+            <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-[#DDF5EB] text-[#1F8A5C]">
+              <CheckCircle2 className="h-6 w-6" aria-hidden="true" />
             </div>
-            <h1 className="text-xl font-extrabold text-[#203454]">
-              Mot de passe réinitialisé avec succès
-            </h1>
-            <p className="mt-2 text-sm text-[#5A6E8C] leading-relaxed">
-              Votre nouveau mot de passe a été pris en compte. Vous pouvez maintenant vous connecter à votre compte SCHOLARFIND.
-            </p>
-            <div className="mt-6">
+            <div className="space-y-2">
+              <h1
+                ref={stepHeadingRef}
+                tabIndex={-1}
+                className="text-xl font-extrabold text-[#203454] focus:outline-none"
+              >
+                {confirmationTitle}
+              </h1>
+              <p className="text-sm text-[#5A6E8C] leading-relaxed">
+                {sessionsRevokedNotice}
+              </p>
+            </div>
+            <div className="pt-2">
               <Link
                 to="/connexion"
-                className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-[#3457D5] px-5 py-3 text-sm font-bold text-white shadow-sm hover:bg-[#2845B5] transition-colors"
+                className="w-full min-h-[48px] inline-flex items-center justify-center gap-2 rounded-xl bg-[#3457D5] px-5 py-3 text-sm font-bold text-white shadow-sm hover:bg-[#2845B5] transition-colors motion-reduce:transition-none"
               >
-                Se connecter avec mon nouveau mot de passe
+                <span>Se connecter</span>
                 <ArrowRight className="h-4 w-4" />
               </Link>
             </div>
