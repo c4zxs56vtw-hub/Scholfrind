@@ -171,3 +171,26 @@ npm run build
   - Écran post-inscription (`EmailVerificationPendingPanel`), page publique `/verification-email` (`EmailVerificationPage`, 8 états + confirmation explicite), bannière discrète non bloquante sur `/etudiant/tableau-de-bord` (`UnverifiedEmailBanner`), encart statut email dans `/etudiant/profil`, `/mot-de-passe-oublie` (message générique anti-énumération + délai 60 s) et `/reinitialiser-mot-de-passe` (2 toggles indépendants, jauge de robustesse, purge mémoire `tokenStore`, mention révocation des sessions, retour `/connexion`).
 - **Validations GATE C :** `npm run lint` (0 erreur), `npm run test` (**55/55 PASS**), `npm run openapi:check` (OK `v1.2.0`), `npm run build` (PASS), validation navigateur complète mode `mock` (`5/5` parcours + `32/32` contrôles responsivité sur `320`, `360`, `375`, `390`, `430`, `768`, `1024`, `1440 px`) et mode `real` (`3/3` verrouillages `SF-010C`, `0` requête `/api/v1`, `0` erreur console).
 - **En attente de GATE D :** rapport GREEN backend `SF-010C`, confirmation des URL Mailpit et codes `ApiError`, synchronisation OpenAPI `v1.2.1`, activation de `BACKEND_CAPABILITIES.emailVerification` & `passwordReset`, et E2E complets avec Mailpit.
+
+
+---
+
+## Étape 9 : FE-010C — GATE D : Intégration réelle SF-010C, OpenAPI `v1.2.1`, Mailpit & E2E PostgreSQL 17
+
+- **Branche :** `feat/fe-010c-email-verification-password-reset`
+- **Référence backend synchronisée (`4759e905fe8782fd362adeb9712ce328a2446a78`, lecture seule) :**
+  - `contracts/openapi/scholarfind-api.yaml` (`v1.2.1`, SHA-256 CRLF `cbc31171a65cdf1811aac91206991921c7f1e6806baf2faee8922c961966ab96`, SHA-256 LF `e94b8914279d772fb614927b7a226fa0f1f534651471af07e46defc673655327`) et copie synchronisée `public/scholarfind-api.yaml`.
+  - `docs/openapi-v1.2-migration-mapping.md` & `docs/frontend-auth-integration-sf-010c.md`.
+  - `AuditActionType` enrichi avec `PASSWORD_RESET` (16 valeurs) dans `src/api/openapi.types.ts`, `src/types/index.ts` et `src/features/administration/AdminPages.tsx`.
+- **Intégration réelle activée (`BACKEND_CAPABILITIES`) :**
+  - `emailVerification: true` & `passwordReset: true` dans `src/api/apiConfig.ts` ; les opérations `SF-010D` (`tokenRefresh`, `serverLogout`, `workspaceSwitch`) restent strictement verrouillées à `false`.
+  - Routes canoniques d'e-mails ajoutées dans `src/App.tsx` (`/auth/verify-email` et `/auth/reset-password`, en plus de `/verification-email` et `/reinitialiser-mot-de-passe`).
+  - Synchronisation directe du compte à rebours avec `Retry-After` en cas de réponse `429` dans `src/features/auth/EmailVerificationViews.tsx` et `src/features/auth/AuthPages.tsx`.
+- **Validation E2E réelle (Vite `VITE_API_MODE=real` port `3000` + Spring Boot `4759e90` port `18080` + PostgreSQL 17 port `5433` + Mailpit port `8025`) :**
+  - **Parcours 1 (Inscription & vérification email) :** `POST /api/v1/auth/register/student` (`201`, `emailVerified=false`) → bannière `UnverifiedEmailBanner` visible → e-mail Mailpit → ouverture `/auth/verify-email?token=...` avec nettoyage immédiat de l'URL et sans auto-consommation → confirmation explicite `POST /api/v1/auth/verify-email` (`200`, `verified=true`) sans connexion automatique → connexion `200` + `GET /api/v1/auth/me` (`emailVerified=true`) → disparition bannière, statut `Vérifiée`, persistance après reconnexion, réutilisation du même lien rejetée en `409 Conflict`.
+  - **Parcours 2 (Renvoi, délai `60 s`, `Retry-After`, révocation ancien lien) :** `POST /api/v1/auth/resend-verification` < 60 s → `429` avec `Retry-After: 56` et synchronisation du bouton → renvoi après délai → `202` (`GenericAcceptedResponse`) → ancien lien #1 rejeté en `400`, nouveau lien #2 confirmé en `200`.
+  - **Parcours 3 (Mot de passe oublié) :** `POST /api/v1/auth/password/forgot` → `202` sans corps + message anti-énumération strictement identique pour adresse inconnue (`0` e-mail Mailpit) et adresse connue (`1` e-mail de réinitialisation Mailpit).
+  - **Parcours 4 (Réinitialisation & sécurité) :** nettoyage immédiat `/auth/reset-password`, toggles afficher/masquer indépendants, jauge de robustesse → `POST /api/v1/auth/password/reset` (`204` sans corps) → e-mail de notification sécurité sans mot de passe ni jeton → ancien mot de passe rejeté (`401`), nouveau mot de passe accepté (`200`), réutilisation du lien rejetée (`400`) ; persistance PostgreSQL confirmée (`email_verified=true`, `token_version=1`, hash Argon2id, `auth_sessions.revocation_reason='PASSWORD_RESET'`, `email_verification_tokens` / `password_reset_tokens` marqués utilisés/révoqués, `audit_logs` `EMAIL_VERIFIED` & `PASSWORD_RESET`) ; zéro fuite de secret/JWT/hash dans les journaux serveur.
+  - **Responsivité (`real` mode) :** `32/32` contrôles conformes (zéro débordement horizontal) sur `320`, `360`, `375`, `390`, `430`, `768`, `1024` et `1440 px`, avec recherche mobile animée et navigation inférieure préservées.
+- **Validations automatisées GATE D :** `npm run test` (**55/55 PASS**), `npm run lint` (0 erreur), `npm run openapi:check` (OK `1.2.1`, SHA-256 `cbc31171a65cdf1811aac91206991921c7f1e6806baf2faee8922c961966ab96`), `npm run build` (PASS).
+- **En attente de validation finale utilisateur avant commit/push ; `SF-010D` (`refresh`, `logout`, `workspace/switch`) reste reporté.**

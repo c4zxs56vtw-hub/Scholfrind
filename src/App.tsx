@@ -88,12 +88,20 @@ export default function App() {
               element={<EmailVerificationPage />}
             />
             <Route
+              path="/auth/verify-email"
+              element={<EmailVerificationPage />}
+            />
+            <Route
               path="/mot-de-passe-oublie"
-              element={<ForgotPasswordPage initialStep="REQUEST" />}
+              element={<ForgotPasswordPage key="forgot-request" initialStep="REQUEST" />}
             />
             <Route
               path="/reinitialiser-mot-de-passe"
-              element={<ForgotPasswordPage initialStep="RESET" />}
+              element={<ForgotPasswordPage key="forgot-reset-fr" initialStep="RESET" />}
+            />
+            <Route
+              path="/auth/reset-password"
+              element={<ForgotPasswordPage key="forgot-reset-canonical" initialStep="RESET" />}
             />
           </Route>
 

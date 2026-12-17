@@ -1,8 +1,8 @@
-# Correspondance OpenAPI v1.1.0 → v1.2.0 & Plan de migration Frontend (Google AI Studio)
+# Correspondance OpenAPI v1.1.0 → v1.2.1 & Plan de migration Frontend (Google AI Studio)
 
-Ce document établit la correspondance contractuelle entre la baseline `v1.1.0` et le contrat canonique promu [scholarfind-api.yaml](file:///d:/scholarfind-backend/contracts/openapi/scholarfind-api.yaml) (`OpenAPI 3.0.3`, `info.version: 1.2.0`), ainsi que les adaptations requises côté frontend React / Google AI Studio.
+Ce document établit la correspondance contractuelle entre la baseline `v1.1.0` et le contrat canonique promu [scholarfind-api.yaml](file:///d:/scholarfind-backend/contracts/openapi/scholarfind-api.yaml) (`OpenAPI 3.0.3`, `info.version: 1.2.1` depuis `SF-010C`), ainsi que les adaptations requises côté frontend React / Google AI Studio.
 
-> Le contrat OpenAPI backend [scholarfind-api.yaml](file:///d:/scholarfind-backend/contracts/openapi/scholarfind-api.yaml) (`v1.2.0`) est désormais l'**unique source de vérité contractuelle** partagée entre le backend Spring Boot et le frontend React. Le fichier candidat temporaire de GATE A/B a été retiré après promotion.
+> Le contrat OpenAPI backend [scholarfind-api.yaml](file:///d:/scholarfind-backend/contracts/openapi/scholarfind-api.yaml) (`v1.2.1`, SHA-256 : `cbc31171a65cdf1811aac91206991921c7f1e6806baf2faee8922c961966ab96`) est l'**unique source de vérité contractuelle** partagée entre le backend Spring Boot et le frontend React. Le fichier candidat temporaire de GATE A/B a été retiré après promotion.
 
 ---
 
@@ -17,7 +17,8 @@ Ce document établit la correspondance contractuelle entre la baseline `v1.1.0` 
 | — *(absente)* | `POST /auth/verify-email` (`verifyEmail`) | **Ajoutée** | Non | Brancher la page/route de validation de lien email (`{ token }`). |
 | — *(absente)* | `POST /auth/resend-verification` (`resendVerificationEmail`) | **Ajoutée** | Non | Brancher le bouton « Renvoyer l'email de vérification » (gère réponse générique `202` et `429`). |
 | — *(absente)* | `POST /auth/workspace/switch` (`switchWorkspace`) | **Ajoutée** | Non | Appeler `{ targetRole, organizationId }` lors du changement d'espace (`STUDENT` sans `organizationId`, `ORGANIZATION` avec `organizationId`). |
-| `POST /auth/refresh`, `/auth/logout`, `/auth/password/*` | Identiques | **Conservées** | Non | En mode cookie refresh (`HttpOnly`), envoyer `credentials: 'include'` et jeton CSRF/origine autorisée. |
+| `POST /auth/refresh`, `/auth/logout` | Identiques | **Conservées (`SF-010D`)** | Non | En mode cookie refresh (`HttpOnly`), envoyer `credentials: 'include'` et jeton CSRF/origine autorisée. |
+| `POST /auth/password/forgot`, `/auth/password/reset` | Identiques (`v1.2.1` : `202` vide / `204` vide + audit `PASSWORD_RESET`) | **Conservées (`SF-010C`)** | Non | Réponses sans corps JSON : `/forgot` retourne toujours `202`, `/reset` retourne `204` ou `400` et révoque toutes les sessions actives. |
 | `GET /scholarships` (`searchScholarships`) | `GET /scholarships` (`searchScholarships`) | **Enrichie** | Non | Ajout de la réponse `400 BadRequest` pour paramètres/enums invalides. |
 | `PATCH /admin/users/{userId}/role` (`changeUserRole`) | `PUT /admin/users/{userId}/roles` (`updateUserRoles`) | **Remplacée** | **Oui** | Écran Admin Utilisateurs : passer de `{ role }` à `{ grantedRoles: UserRole[], reason }` ; interdire l'écrasement de `STUDENT` lors de l'ajout de `ORGANIZATION`. |
 | `POST /organizations/me/evaluators` | `POST /organizations/me/evaluators` | **Dépréciée** | Non | Conservée en façade vers `OrganizationMembership(EVALUATOR)`. Migrer l'UI vers `/organizations/me/members`. |
@@ -36,7 +37,7 @@ Ce document établit la correspondance contractuelle entre la baseline `v1.1.0` 
 | `UserAccount.role`, `UserAccount.linkedEntityId` | `UserAccount.grantedRoles`, `availableWorkspaces`, `activeWorkspace`, `activeOrganizationId`, `emailVerified`, `emailVerifiedAt`, `studentProfileId`, `organizationMemberships` (`role`/`linkedEntityId` dépréciés readOnly) | **Oui** | **`grantedRoles` est l'unique source de vérité.** Mettre à jour le store d'authentification React pour lire `grantedRoles` et `organizationMemberships`, et ne plus s'appuyer sur `role`/`linkedEntityId`. |
 | `ChangeUserRoleRequest { role }` | `UpdateUserRolesRequest { grantedRoles, reason }` | **Oui** | Adapter la modale admin d'édition des rôles. |
 | `OrganizationProfile.userId` (1-1 requis) & `evaluators` | `OrganizationProfile.members` (`OrganizationMembership[]`), `userId` (`nullable, deprecated`), `evaluators` (`deprecated`) | **Oui** | Lire `organization.members` pour afficher les représentants et évaluateurs. |
-| `AuditLogEntry` (`timestamp`, `actorRole: UserRole`, 6 `AuditActionType`) | `AuditLogEntry` aligné `AuditLogEntity` (`occurredAt` `date-time`, `actorUserId`, `actorRole: AuditActorRole` 5 valeurs dont `SYSTEM`, `actorRolesSnapshot`, `actionType` 15 valeurs, `targetType` 8 valeurs, `targetId`, `previousState`, `newState`, `reason`, `correlationId`) | **Oui** | Adapter la table Admin « Journal d'audit » sur `occurredAt` et les 15 valeurs de `AuditActionType`. |
+| `AuditLogEntry` (`timestamp`, `actorRole: UserRole`, 6 `AuditActionType`) | `AuditLogEntry` aligné `AuditLogEntity` (`occurredAt` `date-time`, `actorUserId`, `actorRole: AuditActorRole` 5 valeurs dont `SYSTEM`, `actorRolesSnapshot`, `actionType` 16 valeurs dont `PASSWORD_RESET`, `targetType` 8 valeurs, `targetId`, `previousState`, `newState`, `reason`, `correlationId`) | **Oui** | Adapter la table Admin « Journal d'audit » sur `occurredAt` et les 16 valeurs de `AuditActionType` (`EMAIL_VERIFIED` et `PASSWORD_RESET`). |
 | `ApplicationRecordPage`, `CandidateProfilePage`, `PublicScholarshipFilters` | *(Supprimés)* | **Non** | Schémas provisoires jamais utilisés ni référencés dans aucun endpoint. |
 
 ---

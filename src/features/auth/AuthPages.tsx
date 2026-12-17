@@ -1161,11 +1161,8 @@ export const ForgotPasswordPage: React.FC<{
       const formatted = formatApiErrorForUser(err);
       setErrorMsg(formatted.message);
       if (formatted.retryAfterSeconds && formatted.retryAfterSeconds > 0) {
-        const nextSec = resolveNextCooldownSeconds(
-          formatted.retryAfterSeconds,
-          DEFAULT_RESEND_COOLDOWN_SECONDS
-        );
-        setCooldownUntilMs(Date.now() + nextSec * 1000);
+        const retryWait = Math.ceil(formatted.retryAfterSeconds);
+        setCooldownUntilMs(Date.now() + retryWait * 1000);
       }
     } finally {
       setIsSubmitting(false);

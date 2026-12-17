@@ -57,7 +57,7 @@ const brokenRefs = refs.filter((r) => !componentTargets.has(r));
 
 const expected = {
   openapiVersion: '3.0.3',
-  contractVersion: '1.2.0',
+  contractVersion: '1.2.1',
   paths: 90,
   operations: 113,
   schemas: 136,

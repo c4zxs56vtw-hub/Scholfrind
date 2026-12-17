@@ -618,30 +618,34 @@ test('FE-010C-F1. Sécurité : zéro jeton/mot de passe dans localStorage, sessi
   }
 });
 
-test('FE-010C-F2. Isolation mock/real : 0 appel réel prématuré ni faux succès en real, scénarios complets en mock', async () => {
+test('FE-010C-F2. Isolation mock/real : 0 fetch en mock, intégration active des 4 endpoints SF-010C en real (SF-010D verrouillé)', async () => {
   const logic = await loadRecoveryLogic();
   const env = installMockBrowserEnv();
   const prevFetch = globalThis.fetch;
-  let fetchCount = 0;
+  const realCalls: Array<{ url: string; authHeader?: string }> = [];
 
   try {
+    // 1. Capacités backend synchronisées (SF-010C actif, SF-010D verrouillé)
+    assert.equal(BACKEND_CAPABILITIES.emailVerification, true);
+    assert.equal(BACKEND_CAPABILITIES.passwordReset, true);
+    assert.equal(BACKEND_CAPABILITIES.sessionRefresh, false);
+    assert.equal(BACKEND_CAPABILITIES.serverLogout, false);
+    assert.equal(BACKEND_CAPABILITIES.workspaceSwitch, false);
+
+    // 2. Mode mock : 0 appel fetch et scénarios simulés déterministes intacts
+    saveApiRuntimeConfig({ mode: 'mock', baseUrl: '/api/v1' });
+    let mockFetchCount = 0;
     globalThis.fetch = (async () => {
-      fetchCount += 1;
+      mockFetchCount += 1;
       return new Response('{}', { status: 200 });
     }) as typeof fetch;
 
-    // 1. Mode real : SF-010C reste strictement verrouillé (0 fetch, aucun faux succès)
-    assert.equal(BACKEND_CAPABILITIES.emailVerification, false);
-    assert.equal(BACKEND_CAPABILITIES.passwordReset, false);
-    saveApiRuntimeConfig({ mode: 'real', baseUrl: '/api/v1' });
+    assert.equal(await authApiService.verifyEmailAddress('demo-valid'), null);
+    await authApiService.resendVerificationEmail('a@b.cm');
+    await authApiService.requestPasswordReset('a@b.cm');
+    await authApiService.resetPassword('demo-valid', 'StrongPass#2026!');
+    assert.equal(mockFetchCount, 0);
 
-    await assert.rejects(() => authApiService.verifyEmailAddress('tok'), /FEATURE_NOT_AVAILABLE_YET|pas encore activée/i);
-    await assert.rejects(() => authApiService.resendVerificationEmail('a@b.cm'), /FEATURE_NOT_AVAILABLE_YET|pas encore activée/i);
-    await assert.rejects(() => authApiService.requestPasswordReset('a@b.cm'), /FEATURE_NOT_AVAILABLE_YET|pas encore activée/i);
-    await assert.rejects(() => authApiService.resetPassword('tok', 'StrongPass#2026!'), /FEATURE_NOT_AVAILABLE_YET|pas encore activée/i);
-    assert.equal(fetchCount, 0);
-
-    // 2. Mode mock : scénarios simulés déterministes clairement identifiés (0 fetch)
     assert.equal(logic.resolveMockRecoveryTokenScenario('demo-valid').outcome, 'SUCCESS');
     assert.equal(logic.resolveMockRecoveryTokenScenario('demo-valid').isMockSimulation, true);
     assert.equal(logic.resolveMockRecoveryTokenScenario('demo-expired').outcome, 'EXPIRED');
@@ -649,8 +653,51 @@ test('FE-010C-F2. Isolation mock/real : 0 appel réel prématuré ni faux succè
     assert.equal(logic.resolveMockRecoveryTokenScenario('demo-used').outcome, 'ALREADY_USED');
     assert.equal(logic.resolveMockRecoveryTokenScenario('demo-rate-limit').outcome, 'RATE_LIMITED');
     assert.equal(logic.resolveMockRecoveryTokenScenario('demo-unavailable').outcome, 'SERVICE_UNAVAILABLE');
-    assert.equal(fetchCount, 0);
+
+    // 3. Mode real : les 4 opérations SF-010C appellent les routes exactes sans Authorization
+    saveApiRuntimeConfig({ mode: 'real', baseUrl: '/api/v1' });
+    setAccessToken('eyJhbGciOiJSUzI1NiJ9.existing_session.sig', 900);
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const headers = (init?.headers || {}) as Record<string, string>;
+      realCalls.push({ url, authHeader: headers['Authorization'] });
+      if (url.endsWith('/auth/verify-email')) {
+        return new Response(
+          JSON.stringify({
+            verified: true,
+            emailVerifiedAt: '2026-12-17T19:00:00Z',
+            message: 'Adresse email vérifiée avec succès.',
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+      if (url.endsWith('/auth/resend-verification')) {
+        return new Response(
+          JSON.stringify({ message: 'Si ce compte existe, un email a été envoyé.' }),
+          { status: 202, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+      if (url.endsWith('/auth/password/forgot')) {
+        return new Response(null, { status: 202 });
+      }
+      if (url.endsWith('/auth/password/reset')) {
+        return new Response(null, { status: 204 });
+      }
+      return new Response('{}', { status: 404 });
+    }) as typeof fetch;
+
+    const verifyRes = await authApiService.verifyEmailAddress('tok_43_chars_abcdefghijklmnopqrstuvwxyz123');
+    assert.equal(verifyRes?.verified, true);
+    const resendRes = await authApiService.resendVerificationEmail('nadine@scholarfind.cm');
+    assert.match(resendRes.message, /email/i);
+    assert.equal(await authApiService.requestPasswordReset('nadine@scholarfind.cm'), undefined);
+    assert.equal(await authApiService.resetPassword('tok_reset_123', 'StrongPass#2026!'), undefined);
+
+    assert.equal(realCalls.length, 4);
+    assert.equal(realCalls.every((c) => c.authHeader === undefined), true);
   } finally {
+    clearAccessToken();
+    saveApiRuntimeConfig({ mode: 'mock', baseUrl: '/api/v1' });
     globalThis.fetch = prevFetch;
     env.restore();
   }

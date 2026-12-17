@@ -29,7 +29,7 @@ const repoRoot = path.resolve(process.cwd());
 const canonicalPath = path.join(repoRoot, 'contracts', 'openapi', 'scholarfind-api.yaml');
 const publicMirrorPath = path.join(repoRoot, 'public', 'scholarfind-api.yaml');
 
-test('1. Contrat canonique OpenAPI v1.2.0 : métriques exactes et synchronisation SHA-256 unique', () => {
+test('1. Contrat canonique OpenAPI v1.2.1 : métriques exactes et synchronisation SHA-256 unique', () => {
   assert.equal(fs.existsSync(canonicalPath), true);
   assert.equal(fs.existsSync(publicMirrorPath), true);
 
@@ -41,8 +41,20 @@ test('1. Contrat canonique OpenAPI v1.2.0 : métriques exactes et synchronisatio
   assert.equal(canonicalSha, mirrorSha);
 
   const yamlText = canonicalBytes.toString('utf8');
+  const lfSha = crypto
+    .createHash('sha256')
+    .update(yamlText.replace(/\r\n/g, '\n'))
+    .digest('hex');
+  const crlfSha = crypto
+    .createHash('sha256')
+    .update(yamlText.replace(/\r\n/g, '\n').replace(/\n/g, '\r\n'))
+    .digest('hex');
+  assert.equal(lfSha, 'e94b8914279d772fb614927b7a226fa0f1f534651471af07e46defc673655327');
+  assert.equal(crlfSha, 'cbc31171a65cdf1811aac91206991921c7f1e6806baf2faee8922c961966ab96');
+
   assert.match(yamlText, /^openapi:\s*3\.0\.3$/m);
-  assert.match(yamlText, /^\s{2}version:\s*1\.2\.0$/m);
+  assert.match(yamlText, /^\s{2}version:\s*1\.2\.1$/m);
+  assert.equal(yamlText.includes('      - PASSWORD_RESET'), true);
 
   // Vérification des routes canoniques clés et absence des anciennes routes
   assert.equal(yamlText.includes('  /auth/me:'), true);
@@ -281,6 +293,25 @@ test('7. AuditLogEntry adapter + Content-Disposition parser + garde-fou mode moc
     parseContentDispositionFileName("attachment; filename*=UTF-8''justificatif%20officiel.pdf"),
     'justificatif officiel.pdf'
   );
+
+  const passwordResetAuditUi = adaptApiAuditLogToUi({
+    id: 'aud-pwd-1',
+    occurredAt: '2026-12-17T19:00:00Z',
+    actorUserId: 'usr-stu-1',
+    actorName: 'Nadine Kamga',
+    actorRole: 'STUDENT',
+    actorRolesSnapshot: 'STUDENT',
+    actionType: 'PASSWORD_RESET',
+    targetType: 'USER',
+    targetId: 'usr-stu-1',
+    targetLabel: 'Nadine Kamga',
+    previousState: 'TOKEN_VERSION_0',
+    newState: 'TOKEN_VERSION_1',
+    reason: 'Single-use reset token consumed',
+    details: 'Account credentials rotated via reset link and all active sessions revoked',
+    correlationId: 'corr-pwd-1',
+  });
+  assert.equal(passwordResetAuditUi.actionType, 'PASSWORD_RESET');
 
   // Mode mock par défaut : GET /auth/me et /auth/login retournent null sans appel réseau
   assert.equal(await authApiService.getCurrentUser(), null);

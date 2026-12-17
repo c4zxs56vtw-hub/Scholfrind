@@ -31,9 +31,9 @@ export const BACKEND_CAPABILITIES = {
   authRegister: true,
   authLogin: true,
   authMe: true,
-  // SF-010C — Indisponibles (SMTP / vérification email / mot de passe)
-  emailVerification: false,
-  passwordReset: false,
+  // SF-010C — Actifs (GATE D : SMTP/Mailpit + vérification email + reset mot de passe)
+  emailVerification: true,
+  passwordReset: true,
   // SF-010D — Indisponibles (refresh / révocation serveur / changement d'espace serveur)
   sessionRefresh: false,
   serverLogout: false,

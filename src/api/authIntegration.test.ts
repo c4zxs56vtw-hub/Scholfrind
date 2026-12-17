@@ -161,12 +161,12 @@ test('FE-010B-2. apiConfig lit VITE_API_MODE/VITE_API_BASE_URL, ne persiste jama
     assert.equal(env.localStorage.dumpAll().includes('eyJ'), false);
     assert.equal(env.localStorage.dumpAll().includes('accessToken'), false);
 
-    // Vérification stricte des capacités par lot backend
+    // Vérification stricte des capacités par lot backend (SF-010B + SF-010C actifs ; SF-010D verrouillé)
     assert.equal(BACKEND_CAPABILITIES.authRegister, true);
     assert.equal(BACKEND_CAPABILITIES.authLogin, true);
     assert.equal(BACKEND_CAPABILITIES.authMe, true);
-    assert.equal(BACKEND_CAPABILITIES.emailVerification, false);
-    assert.equal(BACKEND_CAPABILITIES.passwordReset, false);
+    assert.equal(BACKEND_CAPABILITIES.emailVerification, true);
+    assert.equal(BACKEND_CAPABILITIES.passwordReset, true);
     assert.equal(BACKEND_CAPABILITIES.sessionRefresh, false);
     assert.equal(BACKEND_CAPABILITIES.serverLogout, false);
     assert.equal(BACKEND_CAPABILITIES.workspaceSwitch, false);
@@ -504,7 +504,7 @@ test('FE-010B-7. Limitation des tentatives (429 + Retry-After), erreurs 400/403/
   }
 });
 
-test('FE-010B-8. Garde-fous SF-010C/SF-010D : zéro appel fetch vers les endpoints non disponibles en mode real', async () => {
+test('FE-010B-8. Garde-fous SF-010D : zéro appel fetch vers les endpoints SF-010D non disponibles en mode real', async () => {
   const env = installMockBrowserGlobals();
   const prevFetch = globalThis.fetch;
   let fetchCallCount = 0;
@@ -517,10 +517,6 @@ test('FE-010B-8. Garde-fous SF-010C/SF-010D : zéro appel fetch vers les endpoin
     }) as typeof fetch;
 
     const blockedCalls: Array<() => Promise<unknown>> = [
-      () => authApiService.verifyEmailAddress('tok-123'),
-      () => authApiService.resendVerificationEmail('student.demo@scholarfind.cm'),
-      () => authApiService.requestPasswordReset('student.demo@scholarfind.cm'),
-      () => authApiService.resetPassword('tok-123', 'NewPass#2026!'),
       () => authApiService.refreshSession(),
       () => authApiService.logoutUser(),
       () => authApiService.switchActiveWorkspace('ORGANIZATION', 'org-1'),

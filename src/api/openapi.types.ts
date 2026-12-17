@@ -1,6 +1,6 @@
 /**
  * Types et DTOs alignés sur le contrat canonique OpenAPI 3.0.3 :
- * contracts/openapi/scholarfind-api.yaml (version 1.2.0 — source unique de vérité)
+ * contracts/openapi/scholarfind-api.yaml (version 1.2.1 — source unique de vérité)
  *
  * IMPORTANT :
  * - Ce fichier représente exactement les schémas "wire" (JSON / multipart / binaire) du backend Java Spring Boot.
@@ -912,6 +912,7 @@ export type ApiAuditActionType =
   | 'AWARD_DECISION'
   | 'ACCOUNT_STATUS'
   | 'EMAIL_VERIFIED'
+  | 'PASSWORD_RESET'
   | 'PARTNERSHIP_SUBMITTED'
   | 'PARTNERSHIP_REVIEW_STARTED'
   | 'PARTNERSHIP_MORE_INFO_REQUESTED'
