@@ -2,10 +2,12 @@ import {
   BACKEND_CAPABILITIES,
   BackendCapabilityKey,
   getApiRuntimeConfig,
+  resolveCapabilityForOperation,
 } from '../apiConfig';
 import {
   executeHttpRequest,
   HttpBinaryResponse,
+  HttpRequestOptions,
   ScholarFindApiError,
 } from '../httpClient';
 import {
@@ -72,7 +74,34 @@ import {
   ApiPublicScholarshipFilters,
   ApiPublishScholarshipRequest,
   ApiRecommendationsResponseDto,
+  ApiRegisterAccountRequest,
   ApiRegisterStudentRequest,
+  ApiStudentProfileActivationResponse,
+  OpenApiAddEvaluatorRequest,
+  OpenApiChangeOrganizationPlanRequest,
+  OpenApiCreateDiscoverySourceRequest,
+  OpenApiCreateScholarshipDraftRequest,
+  OpenApiDiscoveryCandidate,
+  OpenApiDiscoveryCandidatePage,
+  OpenApiDiscoveryDashboard,
+  OpenApiDiscoveryDecisionRequest,
+  OpenApiDiscoveryIngestRequest,
+  OpenApiDiscoveryRun,
+  OpenApiDiscoverySource,
+  OpenApiDocumentPreviewResponse,
+  OpenApiEvaluatedScholarshipItem,
+  OpenApiIngestionDashboard,
+  OpenApiIngestionPreviewRequest,
+  OpenApiIngestionPreviewResponse,
+  OpenApiIngestionSchedule,
+  OpenApiIngestionSourcePolicy,
+  OpenApiOrganizationProfilePage,
+  OpenApiPrivacyConsentUpdateRequest,
+  OpenApiStartDiscoveryRunRequest,
+  OpenApiUpdateDiscoverySourceRequest,
+  OpenApiUpdateIngestionSourcePolicyRequest,
+  OpenApiUpsertIngestionScheduleRequest,
+  OpenApiVerifyOrganizationRequest,
   ApiRequestSubscriptionChange,
   ApiRespondInvitationRequest,
   ApiScholarshipDraftDto,
@@ -138,6 +167,31 @@ import {
  *   Note FE-005 : le branchement réel de l'authentification est préparé contractuellement mais reste réservé à FE-010B.
  */
 
+function assertBackendCapability(
+  capability: BackendCapabilityKey,
+  path: string,
+  targetLot: string
+): void {
+  if (!BACKEND_CAPABILITIES[capability]) {
+    throw new ScholarFindApiError({
+      status: 501,
+      path,
+      code: 'FEATURE_NOT_AVAILABLE_YET',
+      message: `Cette fonctionnalité (${path}) n’est pas encore activée sur le backend SCHOLARFIND (lot ${targetLot}).`,
+    });
+  }
+}
+
+function invokeContractRequest<TResponse>(
+  options: HttpRequestOptions
+): Promise<TResponse> {
+  if (getApiRuntimeConfig().mode === 'real') {
+    const cap = resolveCapabilityForOperation(options.method || 'GET', options.path);
+    assertBackendCapability(cap, options.path, cap);
+  }
+  return executeHttpRequest<TResponse>(options);
+}
+
 // ============================================================================
 // 1. CATALOGUE PUBLIC & RECHERCHE (/scholarships, /scholarships/search, /public/plans)
 // ============================================================================
@@ -152,7 +206,7 @@ export const scholarshipApiService = {
   ): Promise<Scholarship[]> {
     const config = getApiRuntimeConfig();
     if (config.mode === 'real') {
-      const dtos = await executeHttpRequest<ApiScholarshipDto[]>({
+      const dtos = await invokeContractRequest<ApiScholarshipDto[]>({
         method: 'GET',
         path: '/scholarships',
         query: {
@@ -220,7 +274,7 @@ export const scholarshipApiService = {
     const size = filters.size ?? 20;
 
     if (config.mode === 'real') {
-      const dto = await executeHttpRequest<ApiScholarshipPageDto>({
+      const dto = await invokeContractRequest<ApiScholarshipPageDto>({
         method: 'GET',
         path: '/scholarships/search',
         query: {
@@ -259,7 +313,7 @@ export const scholarshipApiService = {
   ): Promise<Scholarship | undefined> {
     const config = getApiRuntimeConfig();
     if (config.mode === 'real') {
-      const dto = await executeHttpRequest<ApiScholarshipDto>({
+      const dto = await invokeContractRequest<ApiScholarshipDto>({
         method: 'GET',
         path: `/scholarships/${scholarshipId}`,
       });
@@ -275,7 +329,7 @@ export const scholarshipApiService = {
   async getPublicOrganizationPlans(): Promise<ApiOrganizationPlanCatalogDto> {
     const config = getApiRuntimeConfig();
     if (config.mode === 'real') {
-      return executeHttpRequest<ApiOrganizationPlanCatalogDto>({
+      return invokeContractRequest<ApiOrganizationPlanCatalogDto>({
         method: 'GET',
         path: '/public/plans',
       });
@@ -356,7 +410,7 @@ export const studentApiService = {
   async getMyStudentProfile(mockStudent: StudentProfile): Promise<StudentProfile> {
     const config = getApiRuntimeConfig();
     if (config.mode === 'real') {
-      const dto = await executeHttpRequest<ApiStudentProfileDto>({
+      const dto = await invokeContractRequest<ApiStudentProfileDto>({
         method: 'GET',
         path: '/students/me/profile',
       });
@@ -369,13 +423,116 @@ export const studentApiService = {
   },
 
   /**
+   * operationId: updateMyStudentProfile (SF-020)
+   * PUT /students/me/profile
+   */
+  async updateMyStudentProfile(
+    req: ApiUpdateStudentProfileRequest
+  ): Promise<StudentProfile> {
+    const dto = await invokeContractRequest<ApiStudentProfileDto>({
+      method: 'PUT',
+      path: '/students/me/profile',
+      body: req,
+    });
+    return adaptApiStudentProfileToUi(dto);
+  },
+
+  /**
+   * operationId: activateStudentProfile (SF-016 — activation volontaire opt-in depuis USER)
+   * POST /students/me/profile/activate
+   */
+  async activateStudentProfile(): Promise<ApiStudentProfileActivationResponse | null> {
+    const config = getApiRuntimeConfig();
+    if (config.mode === 'real') {
+      return invokeContractRequest<ApiStudentProfileActivationResponse>({
+        method: 'POST',
+        path: '/students/me/profile/activate',
+        retryOnUnauthorized: true,
+      });
+    }
+    return null;
+  },
+
+  /**
+   * operationId: updateStudentPrivacyConsent (SF-020 — Loi n° 2024/017)
+   * PATCH /students/me/privacy
+   */
+  async updateStudentPrivacyConsent(
+    req: OpenApiPrivacyConsentUpdateRequest
+  ): Promise<StudentProfile> {
+    const dto = await invokeContractRequest<ApiStudentProfileDto>({
+      method: 'PATCH',
+      path: '/students/me/privacy',
+      body: req,
+    });
+    return adaptApiStudentProfileToUi(dto);
+  },
+
+  /**
+   * operationId: getMyFavoriteScholarships / addFavoriteScholarship / removeFavoriteScholarship (SF-070)
+   * /students/me/favorites
+   */
+  async getMyFavoriteScholarships(query?: {
+    includeExpired?: boolean;
+    limit?: number;
+    offset?: number;
+  }): Promise<OpenApiEvaluatedScholarshipItem[]> {
+    return invokeContractRequest<OpenApiEvaluatedScholarshipItem[]>({
+      method: 'GET',
+      path: '/students/me/favorites',
+      query,
+    });
+  },
+
+  async addFavoriteScholarship(scholarshipId: string): Promise<string[]> {
+    return invokeContractRequest<string[]>({
+      method: 'POST',
+      path: `/students/me/favorites/${scholarshipId}`,
+      retryOnUnauthorized: true,
+    });
+  },
+
+  async removeFavoriteScholarship(scholarshipId: string): Promise<string[]> {
+    return invokeContractRequest<string[]>({
+      method: 'DELETE',
+      path: `/students/me/favorites/${scholarshipId}`,
+    });
+  },
+
+  /**
+   * operationId: getMyStudentInvitations / getMyApplications / getMyApplicationById (SF-090 — verrouillé)
+   */
+  async getMyStudentInvitations(): Promise<ApiInvitationDto[]> {
+    return invokeContractRequest<ApiInvitationDto[]>({
+      method: 'GET',
+      path: '/students/me/invitations',
+    });
+  },
+
+  async getMyApplications(): Promise<ApplicationRecord[]> {
+    const dtos = await invokeContractRequest<ApiApplicationRecordDto[]>({
+      method: 'GET',
+      path: '/students/me/applications',
+    });
+    return dtos.map(adaptApiApplicationRecordToUi);
+  },
+
+  async getMyApplicationById(applicationId: string): Promise<ApplicationRecord> {
+    const dto = await invokeContractRequest<ApiApplicationRecordDto>({
+      method: 'GET',
+      path: `/students/me/applications/${applicationId}`,
+    });
+    return adaptApiApplicationRecordToUi(dto);
+  },
+
+  /**
    * operationId: getMyProfileCompletion
    * GET /students/me/profile/completion
    */
   async getMyProfileCompletion(mockStudent: StudentProfile): Promise<ProfileCompletion> {
     const config = getApiRuntimeConfig();
     if (config.mode === 'real') {
-      return executeHttpRequest<ApiProfileCompletionDto>({
+      return invokeContractRequest<ApiProfileCompletionDto>({
         method: 'GET',
         path: '/students/me/profile/completion',
       });
@@ -390,7 +547,7 @@ export const studentApiService = {
   async getMyAcademicRecords(mockStudent: StudentProfile): Promise<AcademicRecord[]> {
     const config = getApiRuntimeConfig();
     if (config.mode === 'real') {
-      const dtos = await executeHttpRequest<ApiAcademicRecordDto[]>({
+      const dtos = await invokeContractRequest<ApiAcademicRecordDto[]>({
         method: 'GET',
         path: '/students/me/academic-records',
       });
@@ -402,7 +559,7 @@ export const studentApiService = {
   async createMyAcademicRecord(
     req: ApiUpsertAcademicRecordRequest
   ): Promise<AcademicRecord> {
-    const dto = await executeHttpRequest<ApiAcademicRecordDto>({
+    const dto = await invokeContractRequest<ApiAcademicRecordDto>({
       method: 'POST',
       path: '/students/me/academic-records',
       body: req,
@@ -414,7 +571,7 @@ export const studentApiService = {
     recordId: string,
     req: ApiUpsertAcademicRecordRequest
   ): Promise<AcademicRecord> {
-    const dto = await executeHttpRequest<ApiAcademicRecordDto>({
+    const dto = await invokeContractRequest<ApiAcademicRecordDto>({
       method: 'PATCH',
       path: `/students/me/academic-records/${recordId}`,
       body: req,
@@ -423,7 +580,7 @@ export const studentApiService = {
   },
 
   async removeMyAcademicRecord(recordId: string): Promise<void> {
-    await executeHttpRequest<void>({
+    await invokeContractRequest<void>({
       method: 'DELETE',
       path: `/students/me/academic-records/${recordId}`,
     });
@@ -438,7 +595,7 @@ export const studentApiService = {
   ): Promise<ApiStudentPreferencesDto> {
     const config = getApiRuntimeConfig();
     if (config.mode === 'real') {
-      return executeHttpRequest<ApiStudentPreferencesDto>({
+      return invokeContractRequest<ApiStudentPreferencesDto>({
         method: 'GET',
         path: '/students/me/preferences',
       });
@@ -455,7 +612,7 @@ export const studentApiService = {
   async updateMyStudentPreferences(
     req: ApiUpdateStudentPreferencesRequest
   ): Promise<ApiStudentPreferencesDto> {
-    return executeHttpRequest<ApiStudentPreferencesDto>({
+    return invokeContractRequest<ApiStudentPreferencesDto>({
       method: 'PUT',
       path: '/students/me/preferences',
       body: req,
@@ -476,7 +633,7 @@ export const studentApiService = {
   ): Promise<EligibilityReport> {
     const config = getApiRuntimeConfig();
     if (config.mode === 'real') {
-      const dto = await executeHttpRequest<ApiEligibilityReportDto>({
+      const dto = await invokeContractRequest<ApiEligibilityReportDto>({
         method: 'GET',
         path: `/eligibility/evaluate/${scholarship.id}`,
       });
@@ -528,7 +685,7 @@ export const studentApiService = {
           preferredFundingTypes: hypotheticalStudent.preferredFundingTypes,
         },
       };
-      const dto = await executeHttpRequest<ApiEligibilityReportDto>({
+      const dto = await invokeContractRequest<ApiEligibilityReportDto>({
         method: 'POST',
         path: '/eligibility/simulate',
         body: payload,
@@ -553,7 +710,7 @@ export const studentApiService = {
    * GET /students/me/dashboard
    */
   async getMyStudentDashboard(): Promise<ApiStudentDashboardResponseDto> {
-    return executeHttpRequest<ApiStudentDashboardResponseDto>({
+    return invokeContractRequest<ApiStudentDashboardResponseDto>({
       method: 'GET',
       path: '/students/me/dashboard',
     });
@@ -564,7 +721,7 @@ export const studentApiService = {
    * GET /students/me/recommendations
    */
   async getMyRecommendations(): Promise<ApiRecommendationsResponseDto> {
-    return executeHttpRequest<ApiRecommendationsResponseDto>({
+    return invokeContractRequest<ApiRecommendationsResponseDto>({
       method: 'GET',
       path: '/students/me/recommendations',
     });
@@ -578,7 +735,7 @@ export const studentApiService = {
     invitationId: string,
     req: ApiRespondInvitationRequest
   ): Promise<ApiInvitationDto> {
-    return executeHttpRequest<ApiInvitationDto>({
+    return invokeContractRequest<ApiInvitationDto>({
       method: 'POST',
       path: `/students/me/invitations/${invitationId}/respond`,
       body: req,
@@ -591,7 +748,7 @@ export const studentApiService = {
   async submitApplication(
     req: ApiSubmitApplicationRequest
   ): Promise<ApplicationRecord> {
-    const dto = await executeHttpRequest<ApiApplicationRecordDto>({
+    const dto = await invokeContractRequest<ApiApplicationRecordDto>({
       method: 'POST',
       path: '/students/me/applications',
       body: req,
@@ -606,7 +763,7 @@ export const studentApiService = {
   async createPartnershipRequestDraft(
     req: ApiCreatePartnershipRequestDraft
   ): Promise<PartnerOrganizationRequest> {
-    const dto = await executeHttpRequest<ApiPartnershipRequestDto>({
+    const dto = await invokeContractRequest<ApiPartnershipRequestDto>({
       method: 'POST',
       path: '/partnership-requests',
       body: req,
@@ -619,7 +776,7 @@ export const studentApiService = {
    * GET /partnership-requests/me
    */
   async listMyPartnershipRequests(): Promise<PartnerOrganizationRequest[]> {
-    const dtos = await executeHttpRequest<ApiPartnershipRequestDto[]>({
+    const dtos = await invokeContractRequest<ApiPartnershipRequestDto[]>({
       method: 'GET',
       path: '/partnership-requests/me',
     });
@@ -633,7 +790,7 @@ export const studentApiService = {
   async getMyPartnershipRequest(
     requestId: string
   ): Promise<PartnerOrganizationRequest> {
-    const dto = await executeHttpRequest<ApiPartnershipRequestDto>({
+    const dto = await invokeContractRequest<ApiPartnershipRequestDto>({
       method: 'GET',
       path: `/partnership-requests/me/${requestId}`,
     });
@@ -648,7 +805,7 @@ export const studentApiService = {
     requestId: string,
     req: ApiUpdatePartnershipRequestDraft
   ): Promise<PartnerOrganizationRequest> {
-    const dto = await executeHttpRequest<ApiPartnershipRequestDto>({
+    const dto = await invokeContractRequest<ApiPartnershipRequestDto>({
       method: 'PUT',
       path: `/partnership-requests/me/${requestId}`,
       body: req,
@@ -664,7 +821,7 @@ export const studentApiService = {
   async submitMyPartnershipRequest(
     requestId: string
   ): Promise<PartnerOrganizationRequest> {
-    const dto = await executeHttpRequest<ApiPartnershipRequestDto>({
+    const dto = await invokeContractRequest<ApiPartnershipRequestDto>({
       method: 'POST',
       path: `/partnership-requests/me/${requestId}/submit`,
     });
@@ -686,7 +843,7 @@ export const studentApiService = {
     } else {
       formData.append('file', req.file);
     }
-    return executeHttpRequest<ApiPartnershipRequestDocumentDto>({
+    return invokeContractRequest<ApiPartnershipRequestDocumentDto>({
       method: 'POST',
       path: `/partnership-requests/me/${requestId}/documents`,
       body: formData,
@@ -702,7 +859,7 @@ export const studentApiService = {
     requestId: string,
     documentId: string
   ): Promise<void> {
-    await executeHttpRequest<void>({
+    await invokeContractRequest<void>({
       method: 'DELETE',
       path: `/partnership-requests/me/${requestId}/documents/${documentId}`,
       responseType: 'void',
@@ -718,7 +875,7 @@ export const studentApiService = {
     requestId: string,
     documentId: string
   ): Promise<ApiBinaryDocumentDownload> {
-    return executeHttpRequest<HttpBinaryResponse>({
+    return invokeContractRequest<HttpBinaryResponse>({
       method: 'GET',
       path: `/partnership-requests/me/${requestId}/documents/${documentId}/download`,
       responseType: 'blob',
@@ -730,27 +887,161 @@ export const studentApiService = {
 // 3. ESPACE ORGANISME (/organizations/me/*)
 // ============================================================================
 export const organizationApiService = {
-  async getMyOrganizationProfile(): Promise<ApiOrganizationProfileDto> {
-    return executeHttpRequest<ApiOrganizationProfileDto>({
+  async getMyOrganizationProfile(
+    organizationId?: string | null
+  ): Promise<ApiOrganizationProfileDto> {
+    return invokeContractRequest<ApiOrganizationProfileDto>({
       method: 'GET',
       path: '/organizations/me',
+      organizationId,
     });
   },
 
   async updateMyOrganizationProfile(
-    req: ApiUpdateOrganizationProfileRequest
+    req: ApiUpdateOrganizationProfileRequest,
+    organizationId?: string | null
   ): Promise<ApiOrganizationProfileDto> {
-    return executeHttpRequest<ApiOrganizationProfileDto>({
+    return invokeContractRequest<ApiOrganizationProfileDto>({
       method: 'PUT',
       path: '/organizations/me',
       body: req,
+      organizationId,
     });
+  },
+
+  async getOrganizationScholarships(
+    organizationId?: string | null
+  ): Promise<Scholarship[]> {
+    const dtos = await invokeContractRequest<ApiScholarshipDto[]>({
+      method: 'GET',
+      path: '/organizations/me/scholarships',
+      organizationId,
+    });
+    return dtos.map(adaptApiScholarshipToUi);
+  },
+
+  async getOrganizationScholarship(
+    scholarshipId: string,
+    organizationId?: string | null
+  ): Promise<Scholarship> {
+    const dto = await invokeContractRequest<ApiScholarshipDto>({
+      method: 'GET',
+      path: `/organizations/me/scholarships/${scholarshipId}`,
+      organizationId,
+    });
+    return adaptApiScholarshipToUi(dto);
+  },
+
+  async updateOrganizationScholarship(
+    scholarshipId: string,
+    req: ApiUpsertScholarshipRequest,
+    organizationId?: string | null
+  ): Promise<Scholarship> {
+    const dto = await invokeContractRequest<ApiScholarshipDto>({
+      method: 'PUT',
+      path: `/organizations/me/scholarships/${scholarshipId}`,
+      body: req,
+      organizationId,
+    });
+    return adaptApiScholarshipToUi(dto);
+  },
+
+  async getOrganizationSentInvitations(
+    organizationId?: string | null
+  ): Promise<ApiInvitationDto[]> {
+    return invokeContractRequest<ApiInvitationDto[]>({
+      method: 'GET',
+      path: '/organizations/me/invitations',
+      organizationId,
+    });
+  },
+
+  async getOrganizationApplications(
+    query?: { scholarshipId?: string; status?: string },
+    organizationId?: string | null
+  ): Promise<ApplicationRecord[]> {
+    const dtos = await invokeContractRequest<ApiApplicationRecordDto[]>({
+      method: 'GET',
+      path: '/organizations/me/applications',
+      query,
+      organizationId,
+    });
+    return dtos.map(adaptApiApplicationRecordToUi);
+  },
+
+  async getOrganizationApplicationById(
+    applicationId: string,
+    organizationId?: string | null
+  ): Promise<ApplicationRecord> {
+    const dto = await invokeContractRequest<ApiApplicationRecordDto>({
+      method: 'GET',
+      path: `/organizations/me/applications/${applicationId}`,
+      organizationId,
+    });
+    return adaptApiApplicationRecordToUi(dto);
+  },
+
+  async addOrganizationEvaluator(
+    req: OpenApiAddEvaluatorRequest,
+    organizationId?: string | null
+  ): Promise<unknown> {
+    return invokeContractRequest<unknown>({
+      method: 'POST',
+      path: '/organizations/me/evaluators',
+      body: req,
+      organizationId,
+    });
+  },
+
+  async updateOrganizationSubscription(
+    req: OpenApiChangeOrganizationPlanRequest,
+    organizationId?: string | null
+  ): Promise<CommercialSubscription> {
+    const dto = await invokeContractRequest<ApiCommercialSubscriptionDto>({
+      method: 'PUT',
+      path: '/organizations/me/subscription',
+      body: req,
+      organizationId,
+    });
+    return adaptApiSubscriptionToUi(dto);
+  },
+
+  async getOrganizationCampaign(
+    campaignId: string,
+    organizationId?: string | null
+  ): Promise<OrganizationCampaign> {
+    const dto = await invokeContractRequest<ApiOrganizationCampaignDto>({
+      method: 'GET',
+      path: `/organizations/me/campaigns/${campaignId}`,
+      organizationId,
+    });
+    return {
+      ...dto,
+      applicationDeadline: dto.applicationDeadline ?? undefined,
+    };
+  },
+
+  async updateOrganizationCampaign(
+    campaignId: string,
+    req: Partial<ApiUpsertOrganizationCampaignRequest>,
+    organizationId?: string | null
+  ): Promise<OrganizationCampaign> {
+    const dto = await invokeContractRequest<ApiOrganizationCampaignDto>({
+      method: 'PATCH',
+      path: `/organizations/me/campaigns/${campaignId}`,
+      body: req,
+      organizationId,
+    });
+    return {
+      ...dto,
+      applicationDeadline: dto.applicationDeadline ?? undefined,
+    };
   },
 
   async createOrganizationScholarship(
     req: ApiUpsertScholarshipRequest
   ): Promise<Scholarship> {
-    const dto = await executeHttpRequest<ApiScholarshipDto>({
+    const dto = await invokeContractRequest<ApiScholarshipDto>({
       method: 'POST',
       path: '/organizations/me/scholarships',
       body: req,
@@ -761,7 +1052,7 @@ export const organizationApiService = {
   async submitOrganizationScholarshipForCuration(
     scholarshipId: string
   ): Promise<ScholarshipDraft> {
-    const dto = await executeHttpRequest<ApiScholarshipDraftDto>({
+    const dto = await invokeContractRequest<ApiScholarshipDraftDto>({
       method: 'POST',
       path: `/organizations/me/scholarships/${scholarshipId}/submit`,
     });
@@ -774,7 +1065,7 @@ export const organizationApiService = {
     domain?: string;
     minGradeOut20?: number;
   }): Promise<ApiAnonymizedCandidateProfileDto[]> {
-    return executeHttpRequest<ApiAnonymizedCandidateProfileDto[]>({
+    return invokeContractRequest<ApiAnonymizedCandidateProfileDto[]>({
       method: 'GET',
       path: '/organizations/me/talent-pool',
       query,
@@ -784,7 +1075,7 @@ export const organizationApiService = {
   async getPseudonymizedCandidateProfile(
     candidatePublicId: string
   ): Promise<ApiAnonymizedCandidateProfileDto> {
-    return executeHttpRequest<ApiAnonymizedCandidateProfileDto>({
+    return invokeContractRequest<ApiAnonymizedCandidateProfileDto>({
       method: 'GET',
       path: `/organizations/me/talent-pool/${candidatePublicId}`,
     });
@@ -793,7 +1084,7 @@ export const organizationApiService = {
   async sendInvitationToStudent(
     req: ApiSendInvitationRequest
   ): Promise<ApiInvitationDto> {
-    return executeHttpRequest<ApiInvitationDto>({
+    return invokeContractRequest<ApiInvitationDto>({
       method: 'POST',
       path: '/organizations/me/invitations',
       body: req,
@@ -814,7 +1105,7 @@ export const organizationApiService = {
       evaluatorScoreOut100,
       decisionJustification,
     };
-    const dto = await executeHttpRequest<ApiApplicationRecordDto>({
+    const dto = await invokeContractRequest<ApiApplicationRecordDto>({
       method: 'PATCH',
       path: `/organizations/me/applications/${applicationId}/evaluate`,
       body,
@@ -823,7 +1114,7 @@ export const organizationApiService = {
   },
 
   async getMyOrganizationCampaigns(): Promise<OrganizationCampaign[]> {
-    const dtos = await executeHttpRequest<ApiOrganizationCampaignDto[]>({
+    const dtos = await invokeContractRequest<ApiOrganizationCampaignDto[]>({
       method: 'GET',
       path: '/organizations/me/campaigns',
     });
@@ -836,7 +1127,7 @@ export const organizationApiService = {
   async createOrganizationCampaign(
     req: ApiUpsertOrganizationCampaignRequest
   ): Promise<OrganizationCampaign> {
-    const dto = await executeHttpRequest<ApiOrganizationCampaignDto>({
+    const dto = await invokeContractRequest<ApiOrganizationCampaignDto>({
       method: 'POST',
       path: '/organizations/me/campaigns',
       body: req,
@@ -850,7 +1141,7 @@ export const organizationApiService = {
   async activateOrganizationCampaign(
     campaignId: string
   ): Promise<OrganizationCampaign> {
-    const dto = await executeHttpRequest<ApiOrganizationCampaignDto>({
+    const dto = await invokeContractRequest<ApiOrganizationCampaignDto>({
       method: 'POST',
       path: `/organizations/me/campaigns/${campaignId}/activate`,
     });
@@ -863,7 +1154,7 @@ export const organizationApiService = {
   async requestOrganizationPlanChange(
     req: ApiRequestSubscriptionChange
   ): Promise<SubscriptionRequest> {
-    const dto = await executeHttpRequest<ApiSubscriptionRequestDto>({
+    const dto = await invokeContractRequest<ApiSubscriptionRequestDto>({
       method: 'POST',
       path: '/organizations/me/subscription/requests',
       body: req,
@@ -876,7 +1167,7 @@ export const organizationApiService = {
   },
 
   async listOrganizationSubscriptionRequests(): Promise<SubscriptionRequest[]> {
-    const dtos = await executeHttpRequest<ApiSubscriptionRequestDto[]>({
+    const dtos = await invokeContractRequest<ApiSubscriptionRequestDto[]>({
       method: 'GET',
       path: '/organizations/me/subscription/requests',
     });
@@ -888,7 +1179,7 @@ export const organizationApiService = {
   },
 
   async getOrganizationSubscription(): Promise<CommercialSubscription> {
-    const dto = await executeHttpRequest<ApiCommercialSubscriptionDto>({
+    const dto = await invokeContractRequest<ApiCommercialSubscriptionDto>({
       method: 'GET',
       path: '/organizations/me/subscription',
     });
@@ -902,7 +1193,7 @@ export const organizationApiService = {
   async listOrganizationMembers(
     organizationIdHeader?: string
   ): Promise<ApiOrganizationMembershipDto[]> {
-    return executeHttpRequest<ApiOrganizationMembershipDto[]>({
+    return invokeContractRequest<ApiOrganizationMembershipDto[]>({
       method: 'GET',
       path: '/organizations/me/members',
       headers: organizationIdHeader ? { 'X-Organization-Id': organizationIdHeader } : undefined,
@@ -917,7 +1208,7 @@ export const organizationApiService = {
     req: ApiAddOrganizationMemberRequest,
     organizationIdHeader?: string
   ): Promise<ApiOrganizationMembershipDto> {
-    return executeHttpRequest<ApiOrganizationMembershipDto>({
+    return invokeContractRequest<ApiOrganizationMembershipDto>({
       method: 'POST',
       path: '/organizations/me/members',
       body: req,
@@ -934,7 +1225,7 @@ export const organizationApiService = {
     req: ApiUpdateOrganizationMemberRequest,
     organizationIdHeader?: string
   ): Promise<ApiOrganizationMembershipDto> {
-    return executeHttpRequest<ApiOrganizationMembershipDto>({
+    return invokeContractRequest<ApiOrganizationMembershipDto>({
       method: 'PATCH',
       path: `/organizations/me/members/${memberId}`,
       body: req,
@@ -950,7 +1241,7 @@ export const organizationApiService = {
     memberId: string,
     organizationIdHeader?: string
   ): Promise<void> {
-    await executeHttpRequest<void>({
+    await invokeContractRequest<void>({
       method: 'DELETE',
       path: `/organizations/me/members/${memberId}`,
       responseType: 'void',
@@ -968,7 +1259,7 @@ export const curationApiService = {
     size?: number;
     publicationStatus?: string;
   }): Promise<{ content: ScholarshipDraft[]; page: ApiScholarshipDraftPageDto['page'] }> {
-    const dto = await executeHttpRequest<ApiScholarshipDraftPageDto>({
+    const dto = await invokeContractRequest<ApiScholarshipDraftPageDto>({
       method: 'GET',
       path: '/curation/scholarships',
       query,
@@ -979,11 +1270,29 @@ export const curationApiService = {
     };
   },
 
+  async getCurationScholarshipDetail(
+    scholarshipId: string
+  ): Promise<ScholarshipDraft> {
+    const dto = await invokeContractRequest<ApiScholarshipDraftDto>({
+      method: 'GET',
+      path: `/curation/scholarships/${scholarshipId}`,
+    });
+    return adaptApiScholarshipDraftToUi(dto);
+  },
+
+  async getOfficialSourceById(sourceId: string): Promise<OfficialSource> {
+    const dto = await invokeContractRequest<ApiOfficialSourceDto>({
+      method: 'GET',
+      path: `/curation/sources/${sourceId}`,
+    });
+    return adaptApiOfficialSourceToUi(dto);
+  },
+
   async curateScholarship(
     scholarshipId: string,
     req: ApiCurateScholarshipRequest
   ): Promise<Scholarship> {
-    const dto = await executeHttpRequest<ApiScholarshipDto>({
+    const dto = await invokeContractRequest<ApiScholarshipDto>({
       method: 'PATCH',
       path: `/curation/scholarships/${scholarshipId}`,
       body: req,
@@ -992,7 +1301,7 @@ export const curationApiService = {
   },
 
   async getOfficialSources(): Promise<OfficialSource[]> {
-    const dtos = await executeHttpRequest<ApiOfficialSourceDto[]>({
+    const dtos = await invokeContractRequest<ApiOfficialSourceDto[]>({
       method: 'GET',
       path: '/curation/sources',
     });
@@ -1002,7 +1311,7 @@ export const curationApiService = {
   async createOfficialSource(
     req: ApiCreateOfficialSourceRequest
   ): Promise<OfficialSource> {
-    const dto = await executeHttpRequest<ApiOfficialSourceDto>({
+    const dto = await invokeContractRequest<ApiOfficialSourceDto>({
       method: 'POST',
       path: '/curation/sources',
       body: req,
@@ -1015,7 +1324,7 @@ export const curationApiService = {
     uiStatus: OfficialSource['reliabilityStatus'],
     notes?: string
   ): Promise<OfficialSource> {
-    const dto = await executeHttpRequest<ApiOfficialSourceDto>({
+    const dto = await invokeContractRequest<ApiOfficialSourceDto>({
       method: 'PATCH',
       path: `/curation/sources/${sourceId}`,
       body: {
@@ -1027,7 +1336,7 @@ export const curationApiService = {
   },
 
   async getDuplicateCandidates(): Promise<DuplicateCandidate[]> {
-    const dtos = await executeHttpRequest<ApiDuplicateCandidateDto[]>({
+    const dtos = await invokeContractRequest<ApiDuplicateCandidateDto[]>({
       method: 'GET',
       path: '/curation/duplicates',
     });
@@ -1038,7 +1347,7 @@ export const curationApiService = {
     duplicateId: string,
     action: 'MERGED_ARCHIVED' | 'DISMISSED'
   ): Promise<DuplicateCandidate> {
-    const dto = await executeHttpRequest<ApiDuplicateCandidateDto>({
+    const dto = await invokeContractRequest<ApiDuplicateCandidateDto>({
       method: 'POST',
       path: `/curation/duplicates/${duplicateId}/resolve`,
       body: { action },
@@ -1052,7 +1361,7 @@ export const curationApiService = {
 // ============================================================================
 export const adminApiService = {
   async getAdminOverview(): Promise<ApiAdminOverviewResponseDto> {
-    return executeHttpRequest<ApiAdminOverviewResponseDto>({
+    return invokeContractRequest<ApiAdminOverviewResponseDto>({
       method: 'GET',
       path: '/admin/overview',
     });
@@ -1064,7 +1373,7 @@ export const adminApiService = {
     publicationStatus?: string;
     q?: string;
   }): Promise<{ content: ScholarshipDraft[]; page: ApiScholarshipDraftPageDto['page'] }> {
-    const dto = await executeHttpRequest<ApiScholarshipDraftPageDto>({
+    const dto = await invokeContractRequest<ApiScholarshipDraftPageDto>({
       method: 'GET',
       path: '/admin/scholarships',
       query,
@@ -1078,10 +1387,20 @@ export const adminApiService = {
   async createAdminScholarshipDraft(
     req: ApiCreateScholarshipDraftRequest
   ): Promise<ScholarshipDraft> {
-    const dto = await executeHttpRequest<ApiScholarshipDraftDto>({
+    const dto = await invokeContractRequest<ApiScholarshipDraftDto>({
       method: 'POST',
       path: '/admin/scholarships',
       body: req,
+    });
+    return adaptApiScholarshipDraftToUi(dto);
+  },
+
+  async getAdminScholarshipDraft(
+    scholarshipId: string
+  ): Promise<ScholarshipDraft> {
+    const dto = await invokeContractRequest<ApiScholarshipDraftDto>({
+      method: 'GET',
+      path: `/admin/scholarships/${scholarshipId}`,
     });
     return adaptApiScholarshipDraftToUi(dto);
   },
@@ -1090,7 +1409,7 @@ export const adminApiService = {
     scholarshipId: string,
     req: ApiUpdateScholarshipDraftRequest
   ): Promise<ScholarshipDraft> {
-    const dto = await executeHttpRequest<ApiScholarshipDraftDto>({
+    const dto = await invokeContractRequest<ApiScholarshipDraftDto>({
       method: 'PATCH',
       path: `/admin/scholarships/${scholarshipId}`,
       body: req,
@@ -1101,7 +1420,7 @@ export const adminApiService = {
   async submitAdminScholarshipForReview(
     scholarshipId: string
   ): Promise<ScholarshipDraft> {
-    const dto = await executeHttpRequest<ApiScholarshipDraftDto>({
+    const dto = await invokeContractRequest<ApiScholarshipDraftDto>({
       method: 'POST',
       path: `/admin/scholarships/${scholarshipId}/submit-review`,
     });
@@ -1112,7 +1431,7 @@ export const adminApiService = {
     scholarshipId: string,
     req?: ApiPublishScholarshipRequest
   ): Promise<Scholarship> {
-    const dto = await executeHttpRequest<ApiScholarshipDto>({
+    const dto = await invokeContractRequest<ApiScholarshipDto>({
       method: 'POST',
       path: `/admin/scholarships/${scholarshipId}/publish`,
       body: req,
@@ -1121,7 +1440,7 @@ export const adminApiService = {
   },
 
   async archiveAdminScholarship(scholarshipId: string): Promise<ScholarshipDraft> {
-    const dto = await executeHttpRequest<ApiScholarshipDraftDto>({
+    const dto = await invokeContractRequest<ApiScholarshipDraftDto>({
       method: 'POST',
       path: `/admin/scholarships/${scholarshipId}/archive`,
     });
@@ -1143,7 +1462,7 @@ export const adminApiService = {
   ): Promise<AiExtractionResult> {
     const config = getApiRuntimeConfig();
     if (config.mode === 'real') {
-      const dto = await executeHttpRequest<ApiAiExtractionResultDto>({
+      const dto = await invokeContractRequest<ApiAiExtractionResultDto>({
         method: 'POST',
         path: '/admin/ai/scholarships/extract',
         body: req,
@@ -1283,7 +1602,7 @@ export const adminApiService = {
   ): Promise<{ content: IngestionJob[]; page: ApiIngestionJobPageDto['page'] }> {
     const config = getApiRuntimeConfig();
     if (config.mode === 'real') {
-      const dto = await executeHttpRequest<ApiIngestionJobPageDto>({
+      const dto = await invokeContractRequest<ApiIngestionJobPageDto>({
         method: 'GET',
         path: '/admin/ingestion/jobs',
       });
@@ -1318,8 +1637,265 @@ export const adminApiService = {
     };
   },
 
+  async getAiExtractionResult(
+    extractionId: string
+  ): Promise<ApiAiExtractionResultDto> {
+    return invokeContractRequest<ApiAiExtractionResultDto>({
+      method: 'GET',
+      path: `/admin/ai/extractions/${extractionId}`,
+    });
+  },
+
+  async createDraftFromAiExtraction(
+    extractionId: string,
+    req?: OpenApiCreateScholarshipDraftRequest
+  ): Promise<ScholarshipDraft> {
+    const dto = await invokeContractRequest<ApiScholarshipDraftDto>({
+      method: 'POST',
+      path: `/admin/ai/extractions/${extractionId}/create-draft`,
+      body: req,
+    });
+    return adaptApiScholarshipDraftToUi(dto);
+  },
+
+  async previewIngestionHtml(
+    req: OpenApiIngestionPreviewRequest
+  ): Promise<OpenApiIngestionPreviewResponse> {
+    return invokeContractRequest<OpenApiIngestionPreviewResponse>({
+      method: 'POST',
+      path: '/admin/ingestion/preview',
+      body: req,
+    });
+  },
+
+  async previewIngestionDocument(
+    req: OpenApiIngestionPreviewRequest
+  ): Promise<OpenApiDocumentPreviewResponse> {
+    return invokeContractRequest<OpenApiDocumentPreviewResponse>({
+      method: 'POST',
+      path: '/admin/ingestion/documents/preview',
+      body: req,
+    });
+  },
+
+  async listIngestionSourcePolicies(): Promise<OpenApiIngestionSourcePolicy[]> {
+    return invokeContractRequest<OpenApiIngestionSourcePolicy[]>({
+      method: 'GET',
+      path: '/admin/ingestion/sources',
+    });
+  },
+
+  async updateIngestionSourcePolicy(
+    sourceId: string,
+    req: OpenApiUpdateIngestionSourcePolicyRequest
+  ): Promise<OpenApiIngestionSourcePolicy> {
+    return invokeContractRequest<OpenApiIngestionSourcePolicy>({
+      method: 'PATCH',
+      path: `/admin/ingestion/sources/${sourceId}`,
+      body: req,
+    });
+  },
+
+  async getIngestionJob(jobId: string): Promise<ApiIngestionJobDto> {
+    return invokeContractRequest<ApiIngestionJobDto>({
+      method: 'GET',
+      path: `/admin/ingestion/jobs/${jobId}`,
+    });
+  },
+
+  async listIngestionSchedules(): Promise<OpenApiIngestionSchedule[]> {
+    return invokeContractRequest<OpenApiIngestionSchedule[]>({
+      method: 'GET',
+      path: '/admin/ingestion/schedules',
+    });
+  },
+
+  async upsertIngestionSchedule(
+    sourceId: string,
+    req: OpenApiUpsertIngestionScheduleRequest
+  ): Promise<OpenApiIngestionSchedule> {
+    return invokeContractRequest<OpenApiIngestionSchedule>({
+      method: 'PUT',
+      path: `/admin/ingestion/schedules/${sourceId}`,
+      body: req,
+    });
+  },
+
+  async triggerIngestionSchedule(sourceId: string): Promise<ApiIngestionJobDto> {
+    return invokeContractRequest<ApiIngestionJobDto>({
+      method: 'POST',
+      path: `/admin/ingestion/schedules/${sourceId}/trigger`,
+    });
+  },
+
+  async getIngestionDashboard(): Promise<OpenApiIngestionDashboard> {
+    return invokeContractRequest<OpenApiIngestionDashboard>({
+      method: 'GET',
+      path: '/admin/ingestion/dashboard',
+    });
+  },
+
+  async listDiscoverySources(): Promise<OpenApiDiscoverySource[]> {
+    return invokeContractRequest<OpenApiDiscoverySource[]>({
+      method: 'GET',
+      path: '/admin/discovery/sources',
+    });
+  },
+
+  async createDiscoverySource(
+    req: OpenApiCreateDiscoverySourceRequest
+  ): Promise<OpenApiDiscoverySource> {
+    return invokeContractRequest<OpenApiDiscoverySource>({
+      method: 'POST',
+      path: '/admin/discovery/sources',
+      body: req,
+    });
+  },
+
+  async updateDiscoverySource(
+    sourceId: string,
+    req: OpenApiUpdateDiscoverySourceRequest
+  ): Promise<OpenApiDiscoverySource> {
+    return invokeContractRequest<OpenApiDiscoverySource>({
+      method: 'PATCH',
+      path: `/admin/discovery/sources/${sourceId}`,
+      body: req,
+    });
+  },
+
+  async listDiscoveryRuns(query?: {
+    page?: number;
+    size?: number;
+    sourceId?: string;
+    status?: string;
+  }): Promise<OpenApiDiscoveryRun[]> {
+    return invokeContractRequest<OpenApiDiscoveryRun[]>({
+      method: 'GET',
+      path: '/admin/discovery/runs',
+      query,
+    });
+  },
+
+  async startDiscoveryRun(
+    req: OpenApiStartDiscoveryRunRequest
+  ): Promise<OpenApiDiscoveryRun> {
+    return invokeContractRequest<OpenApiDiscoveryRun>({
+      method: 'POST',
+      path: '/admin/discovery/runs',
+      body: req,
+    });
+  },
+
+  async getDiscoveryRun(runId: string): Promise<OpenApiDiscoveryRun> {
+    return invokeContractRequest<OpenApiDiscoveryRun>({
+      method: 'GET',
+      path: `/admin/discovery/runs/${runId}`,
+    });
+  },
+
+  async listDiscoveryCandidates(
+    query?: Record<string, string | number | boolean | undefined>
+  ): Promise<OpenApiDiscoveryCandidatePage> {
+    return invokeContractRequest<OpenApiDiscoveryCandidatePage>({
+      method: 'GET',
+      path: '/admin/discovery/candidates',
+      query,
+    });
+  },
+
+  async getDiscoveryCandidate(
+    candidateId: string
+  ): Promise<OpenApiDiscoveryCandidate> {
+    return invokeContractRequest<OpenApiDiscoveryCandidate>({
+      method: 'GET',
+      path: `/admin/discovery/candidates/${candidateId}`,
+    });
+  },
+
+  async acceptDiscoveryCandidate(
+    candidateId: string,
+    req?: OpenApiDiscoveryDecisionRequest
+  ): Promise<OpenApiDiscoveryCandidate> {
+    return invokeContractRequest<OpenApiDiscoveryCandidate>({
+      method: 'POST',
+      path: `/admin/discovery/candidates/${candidateId}/accept`,
+      body: req,
+    });
+  },
+
+  async rejectDiscoveryCandidate(
+    candidateId: string,
+    req: OpenApiDiscoveryDecisionRequest
+  ): Promise<OpenApiDiscoveryCandidate> {
+    return invokeContractRequest<OpenApiDiscoveryCandidate>({
+      method: 'POST',
+      path: `/admin/discovery/candidates/${candidateId}/reject`,
+      body: req,
+    });
+  },
+
+  async ingestDiscoveryCandidate(
+    candidateId: string,
+    req?: OpenApiDiscoveryIngestRequest
+  ): Promise<ApiIngestionJobDto> {
+    return invokeContractRequest<ApiIngestionJobDto>({
+      method: 'POST',
+      path: `/admin/discovery/candidates/${candidateId}/ingest`,
+      body: req,
+    });
+  },
+
+  async getDiscoveryDashboard(): Promise<OpenApiDiscoveryDashboard> {
+    return invokeContractRequest<OpenApiDiscoveryDashboard>({
+      method: 'GET',
+      path: '/admin/discovery/dashboard',
+    });
+  },
+
+  async listAllUsers(): Promise<ApiUserAccountDto[]> {
+    return invokeContractRequest<ApiUserAccountDto[]>({
+      method: 'GET',
+      path: '/admin/users',
+    });
+  },
+
+  async listAdminOrganizations(query?: {
+    page?: number;
+    size?: number;
+    verificationStatus?: string;
+  }): Promise<OpenApiOrganizationProfilePage> {
+    return invokeContractRequest<OpenApiOrganizationProfilePage>({
+      method: 'GET',
+      path: '/admin/organizations',
+      query,
+    });
+  },
+
+  async verifyOrganizationAccount(
+    organizationId: string,
+    req: OpenApiVerifyOrganizationRequest
+  ): Promise<ApiOrganizationProfileDto> {
+    return invokeContractRequest<ApiOrganizationProfileDto>({
+      method: 'PATCH',
+      path: `/admin/organizations/${organizationId}/verify`,
+      body: req,
+    });
+  },
+
+  async listAdminSubscriptionRequests(): Promise<SubscriptionRequest[]> {
+    const dtos = await invokeContractRequest<ApiSubscriptionRequestDto[]>({
+      method: 'GET',
+      path: '/admin/subscription-requests',
+    });
+    return dtos.map((d) => ({
+      ...d,
+      decidedAt: d.decidedAt ?? undefined,
+      activationConfirmed: Boolean(d.activationConfirmed),
+    }));
+  },
+
   async startIngestionJob(req: ApiIngestionJobRequest): Promise<ApiIngestionJobDto> {
-    return executeHttpRequest<ApiIngestionJobDto>({
+    return invokeContractRequest<ApiIngestionJobDto>({
       method: 'POST',
       path: '/admin/ingestion/jobs',
       body: req,
@@ -1330,7 +1906,7 @@ export const adminApiService = {
     userId: string,
     active: boolean
   ): Promise<ApiUserAccountDto> {
-    return executeHttpRequest<ApiUserAccountDto>({
+    return invokeContractRequest<ApiUserAccountDto>({
       method: 'PATCH',
       path: `/admin/users/${userId}/status`,
       body: { active },
@@ -1345,7 +1921,7 @@ export const adminApiService = {
     userId: string,
     req: ApiUpdateUserRolesRequest
   ): Promise<ApiUserAccountDto> {
-    return executeHttpRequest<ApiUserAccountDto>({
+    return invokeContractRequest<ApiUserAccountDto>({
       method: 'PUT',
       path: `/admin/users/${userId}/roles`,
       body: req,
@@ -1356,7 +1932,7 @@ export const adminApiService = {
     requestId: string,
     req: ApiDecideSubscriptionRequest
   ): Promise<SubscriptionRequest> {
-    const dto = await executeHttpRequest<ApiSubscriptionRequestDto>({
+    const dto = await invokeContractRequest<ApiSubscriptionRequestDto>({
       method: 'POST',
       path: `/admin/subscription-requests/${requestId}/decide`,
       body: req,
@@ -1375,7 +1951,7 @@ export const adminApiService = {
       typeof filters === 'string'
         ? { actionType: filters }
         : (filters as Record<string, string | number | boolean | undefined> | undefined);
-    const dtos = await executeHttpRequest<ApiAuditLogEntryDto[]>({
+    const dtos = await invokeContractRequest<ApiAuditLogEntryDto[]>({
       method: 'GET',
       path: '/admin/audit-logs',
       query,
@@ -1395,7 +1971,7 @@ export const adminApiService = {
     country?: string;
     q?: string;
   }): Promise<ApiPartnershipRequestPageDto> {
-    return executeHttpRequest<ApiPartnershipRequestPageDto>({
+    return invokeContractRequest<ApiPartnershipRequestPageDto>({
       method: 'GET',
       path: '/admin/partnership-requests',
       query,
@@ -1409,7 +1985,7 @@ export const adminApiService = {
   async getAdminPartnershipRequest(
     requestId: string
   ): Promise<ApiPartnershipRequestDto> {
-    return executeHttpRequest<ApiPartnershipRequestDto>({
+    return invokeContractRequest<ApiPartnershipRequestDto>({
       method: 'GET',
       path: `/admin/partnership-requests/${requestId}`,
     });
@@ -1423,7 +1999,7 @@ export const adminApiService = {
     requestId: string,
     req?: ApiStartPartnershipReviewRequest
   ): Promise<ApiPartnershipRequestDto> {
-    return executeHttpRequest<ApiPartnershipRequestDto>({
+    return invokeContractRequest<ApiPartnershipRequestDto>({
       method: 'POST',
       path: `/admin/partnership-requests/${requestId}/review`,
       body: req,
@@ -1438,7 +2014,7 @@ export const adminApiService = {
     requestId: string,
     req: ApiPartnershipRequestMoreInfoRequest
   ): Promise<ApiPartnershipRequestDto> {
-    return executeHttpRequest<ApiPartnershipRequestDto>({
+    return invokeContractRequest<ApiPartnershipRequestDto>({
       method: 'POST',
       path: `/admin/partnership-requests/${requestId}/request-more-info`,
       body: req,
@@ -1453,7 +2029,7 @@ export const adminApiService = {
     requestId: string,
     req?: ApiApprovePartnershipRequest
   ): Promise<ApiPartnershipRequestDto> {
-    return executeHttpRequest<ApiPartnershipRequestDto>({
+    return invokeContractRequest<ApiPartnershipRequestDto>({
       method: 'POST',
       path: `/admin/partnership-requests/${requestId}/approve`,
       body: req,
@@ -1468,7 +2044,7 @@ export const adminApiService = {
     requestId: string,
     req: ApiPartnershipDecisionReasonRequest
   ): Promise<ApiPartnershipRequestDto> {
-    return executeHttpRequest<ApiPartnershipRequestDto>({
+    return invokeContractRequest<ApiPartnershipRequestDto>({
       method: 'POST',
       path: `/admin/partnership-requests/${requestId}/reject`,
       body: req,
@@ -1484,7 +2060,7 @@ export const adminApiService = {
     requestId: string,
     documentId: string
   ): Promise<ApiBinaryDocumentDownload> {
-    return executeHttpRequest<HttpBinaryResponse>({
+    return invokeContractRequest<HttpBinaryResponse>({
       method: 'GET',
       path: `/admin/partnership-requests/${requestId}/documents/${documentId}/download`,
       responseType: 'blob',
@@ -1492,25 +2068,73 @@ export const adminApiService = {
   },
 };
 
-function assertBackendCapability(
-  capability: BackendCapabilityKey,
-  path: string,
-  targetLot: string
-): void {
-  if (!BACKEND_CAPABILITIES[capability]) {
-    throw new ScholarFindApiError({
-      status: 501,
-      path,
-      code: 'FEATURE_NOT_AVAILABLE_YET',
-      message: `Cette fonctionnalité (${path}) n’est pas encore activée sur le backend SCHOLARFIND (prévue dans le lot ${targetLot}).`,
+export const notificationApiService = {
+  async getMyNotifications(): Promise<AppNotification[]> {
+    const dtos = await invokeContractRequest<ApiAppNotificationDto[]>({
+      method: 'GET',
+      path: '/notifications',
     });
-  }
-}
+    return dtos.map(adaptApiNotificationToUi);
+  },
+
+  async markNotificationRead(notificationId: string): Promise<AppNotification> {
+    const dto = await invokeContractRequest<ApiAppNotificationDto>({
+      method: 'PATCH',
+      path: `/notifications/${notificationId}/read`,
+    });
+    return adaptApiNotificationToUi(dto);
+  },
+
+  async markAllNotificationsRead(): Promise<void> {
+    await invokeContractRequest<void>({
+      method: 'POST',
+      path: '/notifications/read-all',
+      responseType: 'void',
+    });
+  },
+};
 
 // ============================================================================
 // 6. AUTHENTIFICATION, INSCRIPTION PUBLIQUE & RÉCUPÉRATION MOT DE PASSE (/auth/*)
 // ============================================================================
 export const authApiService = {
+  /**
+   * operationId: registerAccount (périmètre SF-016 — ACTIF en LOT 1)
+   * POST /auth/register
+   * Crée un compte utilisateur générique (rôle exclusif USER, sans StudentProfile).
+   */
+  async registerGenericAccount(
+    payload: ApiRegisterAccountRequest
+  ): Promise<ApiAuthResponse | null> {
+    if (payload.termsAccepted !== true || payload.privacyNoticeAcknowledged !== true) {
+      throw new Error(
+        'Les acceptations légales obligatoires (termsAccepted et privacyNoticeAcknowledged) doivent être explicitement validées.'
+      );
+    }
+    const cleanBody: ApiRegisterAccountRequest = {
+      firstName: payload.firstName.trim(),
+      lastName: payload.lastName.trim(),
+      email: payload.email.trim().toLowerCase(),
+      password: payload.password,
+      termsAccepted: true,
+      privacyNoticeAcknowledged: true,
+    };
+    const config = getApiRuntimeConfig();
+    if (config.mode === 'real') {
+      assertBackendCapability('authGenericRegister', '/auth/register', 'SF-016');
+      return invokeContractRequest<ApiAuthResponse>({
+        method: 'POST',
+        path: '/auth/register',
+        body: cleanBody,
+        skipAuthHeader: true,
+        skipAuthRefresh: true,
+        skipUnauthorizedHandler: true,
+        timeoutMs: 45_000,
+      });
+    }
+    return null;
+  },
+
   /**
    * operationId: loginUser (périmètre SF-010B — ACTIF en FE-010B)
    * POST /auth/login
@@ -1519,7 +2143,7 @@ export const authApiService = {
     const config = getApiRuntimeConfig();
     if (config.mode === 'real') {
       assertBackendCapability('authLogin', '/auth/login', 'SF-010B');
-      return executeHttpRequest<ApiAuthResponse>({
+      return invokeContractRequest<ApiAuthResponse>({
         method: 'POST',
         path: '/auth/login',
         body: payload,
@@ -1543,12 +2167,13 @@ export const authApiService = {
     const config = getApiRuntimeConfig();
     if (config.mode === 'real') {
       assertBackendCapability('authRegister', '/auth/register/student', 'SF-010B');
-      return executeHttpRequest<ApiAuthResponse>({
+      return invokeContractRequest<ApiAuthResponse>({
         method: 'POST',
         path: '/auth/register/student',
         body: validRequest,
         skipAuthHeader: true,
         skipUnauthorizedHandler: true,
+        timeoutMs: 45_000,
       });
     }
     return null;
@@ -1562,7 +2187,7 @@ export const authApiService = {
     const config = getApiRuntimeConfig();
     if (config.mode === 'real') {
       assertBackendCapability('authMe', '/auth/me', 'SF-010B');
-      return executeHttpRequest<ApiUserAccountDto>({
+      return invokeContractRequest<ApiUserAccountDto>({
         method: 'GET',
         path: '/auth/me',
       });
@@ -1578,7 +2203,7 @@ export const authApiService = {
     const config = getApiRuntimeConfig();
     if (config.mode === 'real') {
       assertBackendCapability('emailVerification', '/auth/verify-email', 'SF-010C');
-      return executeHttpRequest<ApiEmailVerificationResponse>({
+      return invokeContractRequest<ApiEmailVerificationResponse>({
         method: 'POST',
         path: '/auth/verify-email',
         body: { token },
@@ -1596,10 +2221,11 @@ export const authApiService = {
     const config = getApiRuntimeConfig();
     if (config.mode === 'real') {
       assertBackendCapability('emailVerification', '/auth/resend-verification', 'SF-010C');
-      const res = await executeHttpRequest<ApiGenericAcceptedResponse | undefined>({
+      const res = await invokeContractRequest<ApiGenericAcceptedResponse | undefined>({
         method: 'POST',
         path: '/auth/resend-verification',
         body: { email: email.trim() },
+        timeoutMs: 45_000,
         ...SF010C_PUBLIC_HTTP_POLICY,
       });
       return res ?? { message: GENERIC_RESEND_VERIFICATION_MESSAGE };
@@ -1622,46 +2248,53 @@ export const authApiService = {
     const config = getApiRuntimeConfig();
     if (config.mode === 'real') {
       assertBackendCapability('workspaceSwitch', '/auth/workspace/switch', 'SF-010D');
-      return executeHttpRequest<ApiWorkspaceSwitchResponse>({
+      const body =
+        targetRole === 'ORGANIZATION'
+          ? { targetRole, organizationId: organizationId ?? null }
+          : { targetRole };
+      return invokeContractRequest<ApiWorkspaceSwitchResponse>({
         method: 'POST',
         path: '/auth/workspace/switch',
-        body: {
-          targetRole,
-          organizationId: targetRole === 'ORGANIZATION' ? organizationId ?? null : null,
-        },
+        body,
+        retryOnUnauthorized: true,
       });
     }
     return null;
   },
 
   /**
-   * operationId: refreshSession (périmètre SF-010D — BLOQUÉ en mode real jusqu'à FE-010D)
+   * operationId: refreshSession (périmètre SF-010D — ACTIF en LOT 1)
    * POST /auth/refresh
    */
   async refreshSession(): Promise<ApiAuthResponse | null> {
     const config = getApiRuntimeConfig();
     if (config.mode === 'real') {
       assertBackendCapability('sessionRefresh', '/auth/refresh', 'SF-010D');
-      return executeHttpRequest<ApiAuthResponse>({
+      return invokeContractRequest<ApiAuthResponse>({
         method: 'POST',
         path: '/auth/refresh',
+        skipAuthHeader: true,
+        skipAuthRefresh: true,
+        skipUnauthorizedHandler: true,
       });
     }
     return null;
   },
 
   /**
-   * operationId: logoutUser (périmètre SF-010D — BLOQUÉ en mode real jusqu'à FE-010D)
+   * operationId: logoutUser (périmètre SF-010D — ACTIF en LOT 1)
    * POST /auth/logout
    */
   async logoutUser(): Promise<void> {
     const config = getApiRuntimeConfig();
     if (config.mode === 'real') {
       assertBackendCapability('serverLogout', '/auth/logout', 'SF-010D');
-      await executeHttpRequest<void>({
+      await invokeContractRequest<void>({
         method: 'POST',
         path: '/auth/logout',
         responseType: 'void',
+        skipAuthRefresh: true,
+        skipUnauthorizedHandler: true,
       });
     }
   },
@@ -1674,10 +2307,11 @@ export const authApiService = {
     const config = getApiRuntimeConfig();
     if (config.mode === 'real') {
       assertBackendCapability('passwordReset', '/auth/password/forgot', 'SF-010C');
-      await executeHttpRequest<void>({
+      await invokeContractRequest<void>({
         method: 'POST',
         path: '/auth/password/forgot',
         body: { email: email.trim() },
+        timeoutMs: 45_000,
         ...SF010C_PUBLIC_HTTP_POLICY,
       });
     }
@@ -1691,11 +2325,12 @@ export const authApiService = {
     const config = getApiRuntimeConfig();
     if (config.mode === 'real') {
       assertBackendCapability('passwordReset', '/auth/password/reset', 'SF-010C');
-      await executeHttpRequest<void>({
+      await invokeContractRequest<void>({
         method: 'POST',
         path: '/auth/password/reset',
         body: { token, newPassword },
         responseType: 'void',
+        timeoutMs: 45_000,
         ...SF010C_PUBLIC_HTTP_POLICY,
       });
     }

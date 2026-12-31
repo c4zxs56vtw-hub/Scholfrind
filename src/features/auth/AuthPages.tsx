@@ -245,15 +245,17 @@ export const LoginPage: React.FC = () => {
       const activeWorkspace = res.user.activeWorkspace || res.user.role;
       const defaultDestination = resolveDefaultWorkspacePathForRole(activeWorkspace);
       const requestedFrom = (location.state as { from?: string } | null)?.from;
-      const prefixByWorkspace: Record<string, string> = {
-        STUDENT: '/etudiant',
-        ORGANIZATION: '/organisme',
-        CURATOR: '/curateur',
-        ADMIN: '/admin',
+      const prefixByWorkspace: Record<string, string[]> = {
+        USER: ['/account', '/compte'],
+        STUDENT: ['/etudiant'],
+        ORGANIZATION: ['/organisme'],
+        CURATOR: ['/curateur'],
+        ADMIN: ['/admin'],
       };
-      const expectedPrefix = prefixByWorkspace[activeWorkspace] || '/etudiant';
+      const expectedPrefixes = prefixByWorkspace[activeWorkspace] || ['/etudiant'];
       const destination =
-        requestedFrom && requestedFrom.startsWith(expectedPrefix)
+        requestedFrom &&
+        expectedPrefixes.some((prefix) => requestedFrom.startsWith(prefix))
           ? requestedFrom
           : defaultDestination;
       navigate(destination, { replace: true });
@@ -461,7 +463,7 @@ export const LoginPage: React.FC = () => {
               className="inline-flex items-center justify-center gap-1.5 min-h-[44px] sm:min-h-[38px] rounded-xl border border-[#3457D5] bg-[#EBF0FF]/60 px-4 py-2 text-xs font-bold text-[#3457D5] hover:bg-[#3457D5] hover:text-white transition-colors"
             >
               <UserPlus className="h-3.5 w-3.5 shrink-0" />
-              <span>Créer un compte étudiant gratuit</span>
+              <span>Créer un compte gratuit</span>
             </Link>
           </div>
         </div>
@@ -474,17 +476,13 @@ export const LoginPage: React.FC = () => {
               <span>Redirection pilotée par vos permissions</span>
             </div>
             <p className="text-xs text-[#5A6E8C] leading-relaxed">
-              Aucun choix de rôle n’est demandé avant la connexion. Le backend identifie automatiquement votre profil (Étudiant, Organisme partenaire vérifié, Curateur ou Administrateur) et ouvre l’espace autorisé.
+              Aucun choix de rôle n’est demandé avant la connexion. Le backend identifie automatiquement votre profil (Compte générique USER, Étudiant, Organisme partenaire vérifié, Curateur ou Administrateur) et ouvre l’espace autorisé.
             </p>
             <div className="mt-3 rounded-xl border border-[#DCE6F7] bg-white p-3 text-[11px] text-[#5A6E8C]">
               <span className="font-bold text-[#203454] block mb-0.5">
                 Vous représentez un organisme financeur ?
               </span>
-              Créez d’abord un compte personnel ou connectez-vous, puis déposez une demande dans la rubrique{' '}
-              <span className="font-semibold text-[#3457D5]">
-                « Devenir un organisme partenaire »
-              </span>{' '}
-              de votre profil.
+              Choisissez <span className="font-semibold text-[#3457D5]">« Je représente un organisme »</span> lors de l’inscription pour créer un compte personnel <code className="font-mono text-[#203454]">USER</code> sans dossier académique étudiant.
             </div>
           </div>
 
@@ -502,7 +500,7 @@ export const LoginPage: React.FC = () => {
                 Votre jeton d’accès JWT RS256 est conservé exclusivement en mémoire (durée 15 min) et n’est jamais stocké dans le stockage local du navigateur.
               </p>
               <p className="text-[11px] text-[#5A6E8C] leading-relaxed">
-                Note transitoire (FE-010B) : un rechargement complet de la page (F5) nécessite une reconnexion tant que le renouvellement automatique de session (<code className="font-mono">SF-010D</code>) n’est pas activé.
+                Session persistée côté serveur via cookie <code className="font-mono">HttpOnly</code> sécurisé (<code className="font-mono">sf_refresh</code>), protection CSRF (<code className="font-mono">X-XSRF-TOKEN</code>), restauration automatique après F5 et synchronisation multi-onglets.
               </p>
             </div>
           ) : (
@@ -521,29 +519,34 @@ export const LoginPage: React.FC = () => {
             <div className="space-y-2.5">
               {[
                 {
+                  id: 'usr-user-1',
+                  badge: 'Compte générique (USER / Représentant)',
+                  desc: 'Claire Mbarga — Sans profil étudiant (/account)',
+                },
+                {
                   id: 'usr-stu-1',
                   badge: 'Étudiant (Profil complet)',
-                  desc: 'Amina Ndam — Licence Informatique (15,4/20)',
+                  desc: 'Amina Ndongo — Licence Informatique (15,4/20)',
                 },
                 {
                   id: 'usr-stu-2',
                   badge: 'Étudiant (Demande partenaire en cours)',
-                  desc: 'Samuel Eto’o Ndi — Dossier Fondation Horizon',
+                  desc: 'Cédric Tchoumi — Dossier Fondation Horizon',
                 },
                 {
                   id: 'usr-org-1',
-                  badge: 'Organisme partenaire vérifié',
-                  desc: 'Fondation Excellence Sciences Afrique',
+                  badge: 'Organisme partenaire vérifié (Multi-org)',
+                  desc: 'Dr. Hélène Mvondo — Fondation Excellence Afrique',
                 },
                 {
                   id: 'usr-cur-1',
                   badge: 'Curateur documentaire',
-                  desc: 'Dr. Hélène Mvondo — Vérification des sources',
+                  desc: 'Jean-Paul Mbarga — Vérification des sources',
                 },
                 {
                   id: 'usr-adm-1',
                   badge: 'Administrateur plateforme',
-                  desc: 'Jean-Paul Mbarga — Gouvernance & Validation organismes',
+                  desc: 'Clarisse Njoya — Gouvernance & Validation organismes',
                 },
               ].map((item) => {
                 const u = users.find((acc) => acc.id === item.id);
@@ -600,12 +603,34 @@ export const LoginPage: React.FC = () => {
 };
 
 // ============================================================================
-// 2. INTERFACE D'INSCRIPTION PUBLIQUE UNIQUE (/inscription)
+// 2. INTERFACE D'INSCRIPTION PUBLIQUE À DEUX PARCOURS (/inscription — FE-016)
+//    - JE SUIS ÉTUDIANT           -> POST /api/v1/auth/register/student (STUDENT)
+//    - JE REPRÉSENTE UN ORGANISME -> POST /api/v1/auth/register         (USER)
 // ============================================================================
 export const RegisterPage: React.FC = () => {
-  const { apiConfig, registerPublicStudentAccount } = useApp();
+  const {
+    apiConfig,
+    registerPublicStudentAccount,
+    registerGenericUserAccount,
+  } = useApp();
+  const location = useLocation();
   const isRealMode = apiConfig.mode === 'real';
 
+  const initialChoiceFromPath = (): 'STUDENT' | 'REPRESENTATIVE' => {
+    const params = new URLSearchParams(location.search);
+    if (
+      params.get('type') === 'representative' ||
+      params.get('type') === 'user' ||
+      location.pathname === '/auth/register'
+    ) {
+      return 'REPRESENTATIVE';
+    }
+    return 'STUDENT';
+  };
+
+  const [accountChoice, setAccountChoice] = useState<'STUDENT' | 'REPRESENTATIVE'>(
+    initialChoiceFromPath
+  );
   const [lastName, setLastName] = useState('');
   const [firstName, setFirstName] = useState('');
   const [email, setEmail] = useState('');
@@ -622,12 +647,15 @@ export const RegisterPage: React.FC = () => {
     null
   );
   const [createdRealUser, setCreatedRealUser] = useState<UserAccount | null>(null);
+  const [createdWorkspace, setCreatedWorkspace] = useState<'USER' | 'STUDENT'>('STUDENT');
 
   const strengthReport = evaluatePasswordStrength(password);
   const passwordsMatch =
     password.length > 0 &&
     confirmPassword.length > 0 &&
     password === confirmPassword;
+
+  const isRepresentativeChoice = accountChoice === 'REPRESENTATIVE';
 
   const handleRegisterSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -666,14 +694,23 @@ export const RegisterPage: React.FC = () => {
 
     setIsSubmitting(true);
     try {
-      const res = await registerPublicStudentAccount({
-        firstName,
-        lastName,
-        email,
-        password,
-        termsAccepted,
-        privacyNoticeAcknowledged,
-      });
+      const res = isRepresentativeChoice
+        ? await registerGenericUserAccount({
+            firstName,
+            lastName,
+            email,
+            password,
+            termsAccepted,
+            privacyNoticeAcknowledged,
+          })
+        : await registerPublicStudentAccount({
+            firstName,
+            lastName,
+            email,
+            password,
+            termsAccepted,
+            privacyNoticeAcknowledged,
+          });
 
       if (!res.success) {
         if (res.fieldErrors) {
@@ -683,25 +720,29 @@ export const RegisterPage: React.FC = () => {
         return;
       }
 
+      const resolvedWorkspace: 'USER' | 'STUDENT' =
+        res.user?.activeWorkspace === 'USER' || isRepresentativeChoice
+          ? 'USER'
+          : 'STUDENT';
+      setCreatedWorkspace(resolvedWorkspace);
+
       if (isRealMode && res.user) {
-        // En mode API réel (SF-010B), aucun email SMTP n'est envoyé avant SF-010C.
         setCreatedRealUser(res.user);
         return;
       }
 
-      // En mode démonstration (mock), afficher l'écran de vérification simulé
       setVerificationStepEmail(email.trim());
     } finally {
       setIsSubmitting(false);
     }
   };
 
-  // Écran post-inscription unifié (FE-010C : email masqué, compte à rebours 60 s, conseil spams, honnêteté mode réel)
   if (isRealMode && createdRealUser) {
     return (
       <EmailVerificationPendingPanel
         email={createdRealUser.email}
         fullName={createdRealUser.fullName}
+        targetWorkspace={createdWorkspace}
       />
     );
   }
@@ -711,6 +752,7 @@ export const RegisterPage: React.FC = () => {
       <EmailVerificationPendingPanel
         email={verificationStepEmail}
         fullName={`${firstName.trim()} ${lastName.trim()}`.trim() || undefined}
+        targetWorkspace={createdWorkspace}
       />
     );
   }
@@ -720,20 +762,117 @@ export const RegisterPage: React.FC = () => {
       <AuthBrandHeader />
 
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 sm:gap-8 items-start">
-        {/* Formulaire d'inscription publique unique */}
+        {/* Formulaire d'inscription à deux parcours (FE-016) */}
         <div className="lg:col-span-7 rounded-2xl border border-[#E2E8F4] bg-white p-5 sm:p-8 shadow-sm min-w-0">
-          <div className="mb-6">
+          <div className="mb-5">
             <span className="inline-flex items-center gap-1.5 rounded-md bg-[#DDF5EB] px-2.5 py-1 text-xs font-bold text-[#156341]">
               <UserCheck className="h-3.5 w-3.5 shrink-0" />
-              <span>Inscription publique unique — 100 % Gratuit</span>
+              <span>Inscription SCHOLARFIND — 100 % Gratuit</span>
             </span>
             <h1 className="mt-2.5 text-xl sm:text-2xl font-extrabold text-[#203454]">
               Créer votre compte SCHOLARFIND
             </h1>
             <p className="mt-1 text-sm text-[#5A6E8C]">
-              Rejoignez SCHOLARFIND pour explorer les bourses vérifiées, évaluer votre éligibilité et suivre vos candidatures.
+              Sélectionnez votre profil d’entrée pour créer votre compte unique sans saisie inutile.
             </p>
           </div>
+
+          {/* Sélecteur 2 choix obligatoires FE-016 */}
+          <div
+            role="radiogroup"
+            aria-label="Choisissez votre parcours d’inscription"
+            className="mb-6 grid grid-cols-1 sm:grid-cols-2 gap-3"
+          >
+            <button
+              type="button"
+              role="radio"
+              aria-checked={accountChoice === 'STUDENT'}
+              data-testid="register-choice-student"
+              onClick={() => {
+                setAccountChoice('STUDENT');
+                setErrorMsg(null);
+              }}
+              className={`text-left rounded-2xl border p-4 transition-all cursor-pointer min-h-[44px] ${
+                accountChoice === 'STUDENT'
+                  ? 'border-[#3457D5] bg-[#EBF0FF]/60 ring-2 ring-[#3457D5]/20'
+                  : 'border-[#E2E8F4] bg-[#F8FAFD] hover:border-[#C5D1E5]'
+              }`}
+            >
+              <div className="flex items-center justify-between gap-2 mb-2">
+                <span className="inline-flex h-8 w-8 items-center justify-center rounded-xl bg-[#3457D5] text-white shrink-0">
+                  <GraduationCap className="h-4 w-4" />
+                </span>
+                <span
+                  className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                    accountChoice === 'STUDENT'
+                      ? 'bg-[#3457D5] text-white'
+                      : 'bg-white text-[#5A6E8C] border border-[#E2E8F4]'
+                  }`}
+                >
+                  STUDENT
+                </span>
+              </div>
+              <div className="text-xs font-extrabold uppercase tracking-wide text-[#203454]">
+                JE SUIS ÉTUDIANT
+              </div>
+              <ul className="mt-2 space-y-1 text-[11px] text-[#5A6E8C]">
+                <li>• Trouver des bourses</li>
+                <li>• Vérifier mon éligibilité</li>
+                <li>• Recevoir des recommandations</li>
+              </ul>
+            </button>
+
+            <button
+              type="button"
+              role="radio"
+              aria-checked={accountChoice === 'REPRESENTATIVE'}
+              data-testid="register-choice-representative"
+              onClick={() => {
+                setAccountChoice('REPRESENTATIVE');
+                setErrorMsg(null);
+              }}
+              className={`text-left rounded-2xl border p-4 transition-all cursor-pointer min-h-[44px] ${
+                accountChoice === 'REPRESENTATIVE'
+                  ? 'border-[#3457D5] bg-[#EBF0FF]/60 ring-2 ring-[#3457D5]/20'
+                  : 'border-[#E2E8F4] bg-[#F8FAFD] hover:border-[#C5D1E5]'
+              }`}
+            >
+              <div className="flex items-center justify-between gap-2 mb-2">
+                <span className="inline-flex h-8 w-8 items-center justify-center rounded-xl bg-[#203454] text-white shrink-0">
+                  <Building2 className="h-4 w-4" />
+                </span>
+                <span
+                  className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                    accountChoice === 'REPRESENTATIVE'
+                      ? 'bg-[#3457D5] text-white'
+                      : 'bg-white text-[#5A6E8C] border border-[#E2E8F4]'
+                  }`}
+                >
+                  USER
+                </span>
+              </div>
+              <div className="text-xs font-extrabold uppercase tracking-wide text-[#203454]">
+                JE REPRÉSENTE UN ORGANISME
+              </div>
+              <ul className="mt-2 space-y-1 text-[11px] text-[#5A6E8C]">
+                <li>• Préparer une demande de partenariat</li>
+                <li>• Rejoindre une équipe institutionnelle</li>
+                <li>• Gérer des opportunités après autorisation</li>
+              </ul>
+            </button>
+          </div>
+
+          {isRepresentativeChoice && (
+            <div
+              data-testid="representative-no-direct-org-notice"
+              className="mb-5 rounded-xl border border-[#DCE6F7] bg-[#F8FAFD] p-3.5 text-xs text-[#5A6E8C] flex items-start gap-2.5"
+            >
+              <Info className="h-4 w-4 text-[#3457D5] shrink-0 mt-0.5" />
+              <p>
+                Ce parcours crée votre compte personnel <strong className="text-[#203454]">USER</strong> sans aucun renseignement académique. L’accès <code className="font-mono text-[#203454]">ORGANIZATION</code> n’est attribué qu’après approbation administrative de votre demande de partenariat ou acceptation d’une invitation officielle.
+              </p>
+            </div>
+          )}
 
           {errorMsg && (
             <div
@@ -958,14 +1097,15 @@ export const RegisterPage: React.FC = () => {
               <span>Règles de sécurité & Attribution des rôles</span>
             </div>
             <p className="text-xs text-[#5A6E8C] leading-relaxed">
-              Tous les comptes créés via le formulaire public reçoivent exclusivement le rôle{' '}
-              <span className="font-bold text-[#203454]">STUDENT</span> par le backend. Vous pourrez compléter votre parcours académique (diplôme obtenu, niveau actuel, niveau visé) à votre rythme depuis votre profil.
+              Selon le parcours choisi, le backend attribue exclusivement{' '}
+              <span className="font-bold text-[#203454]">STUDENT</span> (avec profil académique privé par défaut) ou{' '}
+              <span className="font-bold text-[#203454]">USER</span> (compte générique représentant d’organisme, sans profil étudiant).
             </p>
             <ul className="mt-3 space-y-2 text-xs text-[#5A6E8C]">
               <li className="flex items-start gap-2">
                 <CheckCircle2 className="h-4 w-4 text-[#1F8A5C] shrink-0 mt-0.5" />
                 <span>
-                  Accès 100 % gratuit à la recherche, aux recommandations et au moteur d’éligibilité.
+                  Un compte <code className="font-mono text-[11px] text-[#203454]">USER</code> peut activer volontairement son profil étudiant à tout moment après vérification email.
                 </span>
               </li>
               <li className="flex items-start gap-2">

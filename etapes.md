@@ -194,3 +194,54 @@ npm run build
   - **Responsivité (`real` mode) :** `32/32` contrôles conformes (zéro débordement horizontal) sur `320`, `360`, `375`, `390`, `430`, `768`, `1024` et `1440 px`, avec recherche mobile animée et navigation inférieure préservées.
 - **Validations automatisées GATE D :** `npm run test` (**55/55 PASS**), `npm run lint` (0 erreur), `npm run openapi:check` (OK `1.2.1`, SHA-256 `cbc31171a65cdf1811aac91206991921c7f1e6806baf2faee8922c961966ab96`), `npm run build` (PASS).
 - **En attente de validation finale utilisateur avant commit/push ; `SF-010D` (`refresh`, `logout`, `workspace/switch`) reste reporté.**
+
+
+---
+
+## Étape 10 : LOT 1 — Synchronisation OpenAPI `v1.2.15`, `FE-010D` & `FE-016` (sans commit/push)
+
+- **Branche dédiée :** `feat/fe-010d-session-management` (dérivée de `ec76a7a`, aucune modification de `D:\scholarfind-backend` ni du contrat canonique).
+- **Contrat canonique synchronisé (`12e821b`, lecture seule) :**
+  - `contracts/openapi/scholarfind-api.yaml` (`OpenAPI 3.0.3`, version **`1.2.15`**, `110` chemins, `135` opérations, `175` schémas, `905` références `$ref`, `0` cassée).
+  - Empreintes SHA-256 : CRLF `712f6e20c2ac5117ec54fd271eaabe46941d9d32a5a0d6b9264b88938a633a55` / LF `219d22da1448008ef17ce7ee89b0532059874e4a8ef2dc1e645569acc90a286c`.
+  - Copie miroir `public/scholarfind-api.yaml` et **15/15 guides** `docs/frontend-*.md` synchronisés.
+  - Génération TypeScript reproductible sans dépendance externe : `scripts/generate-openapi-types.mjs` → `src/api/openapi.generated.ts` (`175` types schémas + `135` métadonnées opérations), vérifiée par `npm run openapi:check`.
+- **Matrice des `135` opérations (`getContractOperationsRegistry()` dans `src/api/apiConfig.ts`) :**
+  - `135` opérations déclarées dans `scholarfind-api.yaml` et couvertes à **`135/135`** dans `src/api/services/scholarfindServices.ts` (parité vérifiée automatiquement par couple `(method, path)`).
+  - `77` opérations réellement implémentées et autorisées côté backend (`12e821b`).
+  - `12` opérations connectées à l’interface React dans le **LOT 1** (`POST /auth/register`, `POST /auth/register/student`, `POST /auth/login`, `GET /auth/me`, `POST /auth/verify-email`, `POST /auth/resend-verification`, `POST /auth/password/forgot`, `POST /auth/password/reset`, `POST /auth/refresh`, `POST /auth/logout`, `POST /auth/workspace/switch`, `POST /students/me/profile/activate`).
+  - `58` opérations temporairement verrouillées côté backend (`denyAll` / `notEnabled`, `FEATURE_NOT_AVAILABLE_YET` avec `0` appel `fetch`).
+  - `65` opérations backend implémentées (Lots 2–4) gardées à `UI_CONNECTED_CAPABILITIES = false` pour interdire tout faux succès ou appel prématuré.
+- **FE-010D — Gestion réelle des sessions (`src/api/sessionManager.ts` + `src/api/httpClient.ts` + `src/context/AppContext.tsx`) :**
+  - Access token JWT exclusivement en mémoire (`src/api/tokenStore.ts`), cookie `sf_refresh` (`HttpOnly`), relecture dynamique `XSRF-TOKEN` → `X-XSRF-TOKEN` sur les mutations, `credentials: 'include'`, `Retry-After` sans déconnexion abusive sur `429`.
+  - Restauration F5 (`bootstrapSession` conditionnée à la présence de `XSRF-TOKEN`) + état `RESTORING` dans `ProtectedRoute.tsx`.
+  - Intercepteur HTTP `401` single-flight intra-onglet (max 1 retry, exclusion `/auth/*`, aucun replay aveugle de POST/PATCH non idempotent).
+  - Coordination multi-onglets via Web Locks (`navigator.locks`) + `BroadcastChannel('scholarfind-auth')` + repli par bail temporaire sans secret (`runWithFallbackStorageLeaseLock`).
+  - Déconnexion réelle serveur (`POST /auth/logout`, `204`) synchronisée entre onglets et bascule d’espace serveur (`POST /auth/workspace/switch`).
+- **FE-016 — Cinquième espace `USER` & découplage identité / profil étudiant :**
+  - Support complet des **5 rôles** (`USER`, `STUDENT`, `ORGANIZATION`, `CURATOR`, `ADMIN`) et **32 valeurs** `AuditActionType`.
+  - Nouvel espace compte générique `/account` (alias `/compte`) : `src/features/auth/UserAccountWorkspacePage.tsx` (informations personnelles, vérification/renvoi email, activation volontaire du profil étudiant opt-in sans bascule automatique puis CTA « Accéder à mon espace étudiant », accès aux espaces autorisés/multi-organismes, espaces `SF-080`/`SF-015B` explicitement verrouillés, déconnexion réelle).
+  - Double parcours sur `/inscription` (`JE SUIS ÉTUDIANT` → `POST /api/v1/auth/register/student` ; `JE REPRÉSENTE UN ORGANISME` → `POST /api/v1/auth/register` attribuant exclusivement `USER` sans champ académique).
+  - Sélecteur unifié 5 espaces + multi-organismes dans `WorkspaceLayout.tsx` (ne masque jamais `USER`), `X-Organization-Id` strictement limité à `/organizations/*`, et alias de routes auth (`/login`, `/auth/login`, `/register`, `/auth/register`, `/auth/register/student`).
+  - Comptes démo enrichis (`usr-user-1`, `usr-user-org-1`) avec fusion dans `getInitialState()` pour les caches locaux existants.
+- **Isolation stricte `MOCK` / `REAL` :**
+  - En mode `real` : collections mock remplacées par des tableaux vides / profils neutres, zéro invention de dates/critères/pays dans `openapiAdapters.ts`, `guardRealModeUnconnectedMutation` sur toutes les mutations non-LOT 1, verrouillage explicite de l’extraction Gemini dans `AdminPages.tsx`, gardes anti-crash sur `ScholarshipDetailPage` et `StudentEligibilityPage`.
+- **Validations automatisées exécutées (100 % GREEN) :**
+  - `npm run openapi:check` : **OK** (`v1.2.15`, `110` chemins, `135` opérations, `175` schémas, `905` références, `0` cassée, SHA-256 `712f6e20c2ac5117ec54fd271eaabe46941d9d32a5a0d6b9264b88938a633a55`, `openapi.generated.ts` synchronisé).
+  - `npm run lint` (`tsc --noEmit`) : **0 erreur**.
+  - `npm run test` : **74/74 PASS** (`0` échec, `0` ignoré — inclut `55` tests existants + `13+` tests `FE-010D` + tests `FE-016` et conformité `v1.2.15`).
+  - `npm run build` (`vite build`) : **PASS** (`built in 1.25s`, `dist/assets/index-B_wu_9M6.js` `910.74 kB`).
+- **Validation navigateur & E2E GATE D (Playwright headless Chromium `1.63.0`, 100 % GREEN) :**
+  - **Infrastructure durable installée :** `playwright.config.ts`, `tests/e2e/fixtures/{testHelpers,mailpit}.ts`, `tests/e2e/{auth,account,workspace,session,responsive}.spec.ts`, scripts npm `test:e2e`, `test:e2e:mock`, `test:e2e:responsive`, `test:e2e:real`, exclusions sensibles dans `.gitignore` (`playwright-report/`, `test-results/`, `tests/e2e/.auth/`, `*.storageState.json`).
+  - **`npm run test:e2e:mock` : `7/7 PASS` (`25,2 s`)** — accueil, recherche animée, 5 tableaux de bord, double parcours `/inscription`, `/account` (`/compte`), activation volontaire sans bascule auto, sélecteur 5 espaces, sélecteur multi-organismes, navigation inférieure mobile.
+  - **`npm run test:e2e:responsive` : `7/7 PASS` (`28,6 s`, `49/49` contrôles)** — `scrollWidth <= innerWidth` vérifié sur `320`, `360`, `390`, `430`, `768`, `1024` et `1440 px` (zéro débordement horizontal, aucun `overflow-x: hidden` global), barre mobile `< 768 px`, sidebar desktop `>= 768 px`, focus clavier.
+  - **`npm run test:e2e:real` : `5/5 PASS` (`2,8 min`)** contre backend isolé **`12e821b`** (OpenAPI `v1.2.15`, port `18082`), PostgreSQL 17 (`5433`) et Mailpit (`1025`/`8025`) :
+    - `account.spec.ts` (`24,6 s`) : inscription `USER`, vérification email Mailpit, activation volontaire (`newlyActivated: true`, aucune bascule auto), double activation idempotente (`newlyActivated: false`, même `studentProfileId`), bascule explicite `USER` → `STUDENT` → `USER`.
+    - `auth.spec.ts` #1 (`1,1 min`) : inscription `STUDENT` (`201`), `GET /auth/me` (`200`), renvoi vérification (`429 Retry-After` / `202`), vérification email Mailpit (`200` + nettoyage immédiat URL + confirmation explicite), mot de passe oublié (`202` anti-énumération), réinitialisation (`204`), rejet ancien mot de passe (`401`), connexion nouveau (`200`).
+    - `auth.spec.ts` #2 (`22,9 s`) : inscription `USER` représentant (`201`), rôle exclusif `USER`, `studentProfileId=null`, redirection `/account`, email Mailpit reçu.
+    - `session.spec.ts` (`27,5 s`) : restauration F5 (`POST /auth/refresh` `200`), header `X-XSRF-TOKEN`, rotation `XSRF-TOKEN`, refresh simultané 2 onglets sans `REUSE_DETECTED`, déconnexion serveur (`204`) synchronisée entre onglets, absence totale de JWT/`sf_refresh` dans `localStorage`/`sessionStorage`/`document.cookie`.
+    - `workspace.spec.ts` (`25,0 s`) : accès interdit (`403`) aux espaces non autorisés (`/admin`, `/organisme`, `/curateur`), mutation LOT 2 bloquée sans faux succès.
+  - **Anomalie réelle détectée & corrigée pendant GATE D (dette technique backend documentée) :** sous Windows, `java.net.InetAddress.getLocalHost().getCanonicalHostName()` dans Jakarta Mail prend `9 199 ms` par connexion SMTP, portant `POST /auth/register` à `~20,9 s` (tandis que `POST /auth/login` = `200 ms`, `GET /auth/me` = `512 ms`). Le délai générique `timeoutMs: 15_000` interrompait prématurément les 5 routes déclenchant un email SMTP synchrone. Correction ciblée côté frontend : `timeoutMs: 45_000` ajouté **strictement** sur `/auth/register`, `/auth/register/student`, `/auth/resend-verification`, `/auth/password/forgot` et `/auth/password/reset` dans `src/api/services/scholarfindServices.ts` (délai `15 s` préservé ailleurs). **Dette technique backend à traiter ultérieurement :** externaliser l'envoi SMTP en asynchrone (outbox/queue) ou configurer explicitement `mail.smtp.localhost` / désactiver la résolution DNS inverse afin de ramener ces routes sous `1–2 s`. Sélecteur strict Playwright corrigé dans `tests/e2e/auth.spec.ts` (`getByRole('heading', ...)`).
+  - **Artefacts Playwright (séparés par campagne, non versionnés) :** rapport HTML `playwright-report/index.html`, résultats par projet dans `test-results/{mock,responsive,real}/` et captures sans secrets isolées dans `playwright-evidence/{mock,responsive,real}/`.
+  - **Nettoyage effectué :** serveurs temporaires arrêtés, répertoire temporaire `sf-016-runner` et archive supprimés, conteneurs/volumes Docker intacts, `D:\scholarfind-backend` non modifié.
+- **Aucun commit, push ou merge effectué.**

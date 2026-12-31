@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: SCHOLARFIND B2B2C REST API
-  version: 1.2.1
+  version: 1.2.15
   description: |-
     Contrat d'interface OpenAPI 3.0.3 de la plateforme **SCHOLARFIND** (Système automatisé de recherche, de recommandation explicable, de vérification d'éligibilité aux bourses d'études et de mise en relation B2B2C).
 
@@ -20,6 +20,12 @@ info:
     - **Bascule d'espace (`POST /auth/workspace/switch`) & contexte organisme actif** : la session authentifiée maintient `activeWorkspace` et `activeOrganizationId`. Le basculement vers `ORGANIZATION` exige un `organizationId` où l'utilisateur détient un `OrganizationMembership` `ACTIVE` sur un organisme `VERIFIED` ; vers `STUDENT`, `organizationId` doit être absent/null. La bascule ne crée ni rôle ni permission. Tout éventuel en-tête `X-Organization-Id` doit correspondre au contexte autorisé en session.
     - **Workflow des demandes de partenariat & justificatifs confidentiels** : statuts `DRAFT`, `SUBMITTED`, `UNDER_REVIEW`, `MORE_INFO_REQUIRED`, `APPROVED`, `REJECTED`. L'approbation est une transaction atomique (organisme + membership actif + rôle `ORGANIZATION` en conservant `STUDENT` + audit). Auto-validation strictement interdite pour un administrateur (distincte d'une validation à deux administrateurs). Justificatifs stockés sans URL publique permanente (PDF/JPEG/PNG, <= 10 Mo, contrôle signature réelle/magic bytes, audit de chaque téléchargement).
     - **Sécurité JWT, cookies & anti-énumération** : access tokens courts (`expiresIn: 900` s), rotation des refresh tokens avec révocation en cas de réutilisation, transport cookie `HttpOnly; Secure; SameSite=Lax` (imposant CORS restreint par origine + protection CSRF/double-submit ou origine stricte sur `/auth/refresh` et `/auth/logout` en mode cookie), révocation effective malgré JWT encore valides via `tokenVersion` + vérifications DB temps réel (compte actif + membership `ACTIVE`), réponses génériques anti-énumération (`202` sur `/auth/resend-verification` et `/auth/password/forgot`), limitation `429`.
+
+    ### Évolution v1.2.15 (`SF-016` — Dissociation identité utilisateur / profil étudiant, Option B2)
+    - **Rôle technique de base `USER`** : `UserRole` intègre `USER` (`USER`, `STUDENT`, `ORGANIZATION`, `CURATOR`, `ADMIN`) et `AuditActorRole` intègre `USER`. `USER` représente un espace compte générique distinct des rôles métier ; aucun backfill n'est appliqué aux comptes `STUDENT` existants.
+    - **Inscription générique (`POST /auth/register`)** : permet à un représentant institutionnel ou utilisateur non-étudiant de créer un compte sans `StudentProfile` (`grantedRoles=[USER]`, `availableWorkspaces=[USER]`, `activeWorkspace=USER`, `studentProfileId=null`, `activeOrganizationId=null`). `POST /auth/register/student` est intégralement préservé pour les étudiants.
+    - **Activation volontaire du profil étudiant (`POST /students/me/profile/activate`)** : exception explicite au contrôle `hasRole(STUDENT)` sur `/students/**`, strictement limitée aux rôles/espaces actifs `USER` et `STUDENT` (`hasAnyRole("USER", "STUDENT")`). Distinction explicite entre `grantedRoles` (droits cumulés du compte) et `activeWorkspace` (espace actif de la session) : un compte `USER + ORGANIZATION` doit activer son profil étudiant depuis son espace `activeWorkspace=USER` ; un compte exclusivement `ADMIN`, `CURATOR` ou `ORGANIZATION` (ou une session positionnée sur un espace autre que `USER`/`STUDENT`) est refusé avec `403 Forbidden`. Exige `emailVerified=true` pour toute nouvelle activation. Crée de manière idempotente et concurrent-safe un `StudentProfile` unique (sans données académiques fictives), attribue `STUDENT` en conservant `USER` et les autres rôles/organismes (sans ajouter `USER` aux comptes `STUDENT` existants), actualise `availableWorkspaces` sans bascule automatique de `activeWorkspace`, et journalise l'audit.
+    - **Convention future `SF-015B`** : les futures invitations d'équipe organisme seront exposées sous `/api/v1/me/organization-invitations` (indépendant du profil étudiant ; non encore implémenté dans `v1.2.15`).
   contact:
     name: Équipe Architecture SCHOLARFIND
     email: api@scholarfind.cm
@@ -38,7 +44,9 @@ tags:
   description: Demandes de partenariat étudiant -> organisme partenaire (brouillon, soumission, justificatifs confidentiels,
     instruction admin)
 - name: Students
-  description: Gestion du profil académique, consentement de visibilité (Loi n° 2024/017), favoris et recommandations
+  description: Gestion du profil académique et consentement de visibilité (Loi n° 2024/017)
+- name: StudentDiscovery
+  description: Favoris étudiants et recommandations personnalisées déterministes et explicables
 - name: Eligibility
   description: Moteur déterministe d'évaluation et d'explicabilité d'éligibilité critère par critère
 - name: Invitations & Applications
@@ -57,6 +65,8 @@ tags:
   description: Gemini-backed extraction and provenance review through backend only
 - name: Ingestion
   description: Asynchronous retrieval and import jobs
+- name: Discovery
+  description: Automated scholarship discovery sources, runs, relevance-scored candidates and human review (SF-051E)
 - name: Dashboard
   description: Read-only aggregated dashboards
 - name: AcademicRecords
@@ -68,6 +78,37 @@ tags:
 security:
 - bearerAuth: []
 paths:
+  /auth/register:
+    post:
+      tags:
+      - Auth
+      summary: Inscription publique d'un compte utilisateur générique (attribue exclusivement le rôle technique USER sans profil étudiant)
+      description: 'Point d''entrée d''inscription pour un représentant institutionnel ou utilisateur sans profil étudiant (SF-016).
+        Aucun rôle ne peut être fourni par le client : le backend attribue exclusivement le rôle technique de base `USER`,
+        positionne `activeWorkspace=USER`, laisse `studentProfileId=null` et `activeOrganizationId=null`, ne crée aucun
+        `StudentProfile` et place `emailVerified=false`. Requiert l''acceptation explicite des CGU (`termsAccepted=true`) et de
+        la politique de confidentialité (`privacyNoticeAcknowledged=true`).'
+      operationId: registerAccount
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RegisterAccountRequest'
+      responses:
+        '201':
+          description: Compte utilisateur générique créé avec succès (rôle exclusif USER, studentProfileId=null, emailVerified=false)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AuthResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
   /auth/register/student:
     post:
       tags:
@@ -146,6 +187,7 @@ paths:
         '403':
           $ref: '#/components/responses/Forbidden'
       x-required-roles:
+      - USER
       - STUDENT
       - ORGANIZATION
       - CURATOR
@@ -277,6 +319,35 @@ paths:
           $ref: '#/components/responses/BadRequest'
       x-required-roles:
       - STUDENT
+  /students/me/profile/activate:
+    post:
+      tags:
+      - Students
+      summary: Active volontairement l'espace étudiant et le StudentProfile unique pour un compte USER ou STUDENT (SF-016)
+      description: 'Exception explicite au contrôle global `hasRole(STUDENT)` sur `/students/**`, strictement limitée aux rôles
+        `USER` et `STUDENT` (distinction stricte `grantedRoles` vs `activeWorkspace` : la session active doit être en espace
+        `USER` ou `STUDENT` ; un compte `USER+ORGANIZATION` active son profil étudiant depuis son espace `USER`, tandis qu''un
+        compte exclusivement `ADMIN`, `CURATOR` ou `ORGANIZATION` est refusé avec `403 Forbidden`). Exige `emailVerified=true`
+        pour toute nouvelle activation (`403 Forbidden` sinon). Crée de manière transactionnelle, idempotente et sûre en
+        concurrence un `StudentProfile` minimal unique (sans aucune donnée académique fictive), attribue le rôle `STUDENT` en
+        conservant `USER`, tous les autres rôles et toutes les appartenances organismes (sans jamais ajouter `USER` aux comptes
+        `STUDENT` existants), met à jour `availableWorkspaces` sans effectuer de bascule automatique de `activeWorkspace`, et
+        enregistre un événement d''audit unique lors de la création.'
+      operationId: activateStudentProfile
+      x-required-roles:
+      - USER
+      - STUDENT
+      responses:
+        '200':
+          description: Espace étudiant et StudentProfile activés (ou déjà actifs de manière idempotente)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StudentProfileActivationResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
   /students/me/privacy:
     patch:
       tags:
@@ -305,14 +376,46 @@ paths:
       x-required-roles:
       - STUDENT
       description: 'Conformité Loi n° 2024/017 : l''activation du partage institutionnel (`institutionalVisibilityEnabled=true`
-        ou `allowAcademicScoreSharing=true`) exige `emailVerified=true` (retourne `403` si l''email n''est pas vérifié). La
-        révocation ou désactivation (`false`) reste toujours autorisée pour tout utilisateur authentifié, même lorsque `emailVerified=false`.'
+        ou `allowAcademicScoreSharing=true`) exige `emailVerified=true` (retourne `403` si l''email n''est pas vérifié) et,
+        pour un étudiant mineur (`isMinor=true`), un consentement parental vérifié (`guardianConsentVerified=true`, retourne
+        `403` sinon). La révocation ou désactivation (`false`) reste toujours autorisée pour tout utilisateur authentifié,
+        même lorsque `emailVerified=false` ou lorsque l''étudiant est mineur.'
   /students/me/favorites:
     get:
       tags:
-      - Students
+      - StudentDiscovery
       summary: Liste les bourses enregistrées dans les favoris de l'étudiant avec leur rapport d'éligibilité
+      description: |-
+        Retourne uniquement les bourses encore `PUBLISHED` (les bourses archivées ou dépubliées sont masquées).
+        Lorsque `includeExpired=true` (défaut), les bourses publiées expirées restent visibles avec `status: EXPIRED`
+        et la date d'ajout `savedAt`. L'évaluation d'éligibilité incluse est calculée à la volée sans écriture dans
+        `eligibility_evaluations`. Autorisé avant vérification email (`emailVerified=false`).
       operationId: getMyFavoriteScholarships
+      parameters:
+      - name: includeExpired
+        in: query
+        required: false
+        description: Inclut les bourses publiées dont la date limite est dépassée (défaut true)
+        schema:
+          type: boolean
+          default: true
+      - name: limit
+        in: query
+        required: false
+        description: Nombre maximal de favoris retournés (1..100, défaut 50)
+        schema:
+          type: integer
+          minimum: 1
+          maximum: 100
+          default: 50
+      - name: offset
+        in: query
+        required: false
+        description: Décalage de pagination (>= 0, défaut 0)
+        schema:
+          type: integer
+          minimum: 0
+          default: 0
       responses:
         '200':
           description: Liste des bourses favorites triées par échéance
@@ -322,6 +425,8 @@ paths:
                 type: array
                 items:
                   $ref: '#/components/schemas/EvaluatedScholarshipItem'
+        '400':
+          $ref: '#/components/responses/BadRequest'
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':
@@ -331,8 +436,12 @@ paths:
   /students/me/favorites/{scholarshipId}:
     post:
       tags:
-      - Students
+      - StudentDiscovery
       summary: Ajoute une bourse aux favoris de l'étudiant
+      description: |-
+        Ajout idempotent réservé aux bourses `PUBLISHED` (y compris `EXPIRED` afin de suivre une prochaine édition).
+        Retourne la liste des identifiants favoris à jour. Retourne `400` sur UUID malformé et `404` si la bourse est
+        inconnue ou non publiée. Autorisé avant vérification email (`emailVerified=false`).
       operationId: addFavoriteScholarship
       parameters:
       - $ref: '#/components/parameters/ScholarshipIdParam'
@@ -345,6 +454,8 @@ paths:
                 type: array
                 items:
                   type: string
+        '400':
+          $ref: '#/components/responses/BadRequest'
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':
@@ -355,8 +466,12 @@ paths:
       - STUDENT
     delete:
       tags:
-      - Students
+      - StudentDiscovery
       summary: Retire une bourse des favoris de l'étudiant
+      description: |-
+        Suppression strictement idempotente : retourne `200` avec la liste à jour même si la bourse n'est plus (ou pas)
+        dans les favoris de l'étudiant. Retourne `400` sur UUID malformé. Ne supprime jamais le favori d'un autre étudiant.
+        Autorisé avant vérification email (`emailVerified=false`).
       operationId: removeFavoriteScholarship
       parameters:
       - $ref: '#/components/parameters/ScholarshipIdParam'
@@ -369,20 +484,36 @@ paths:
                 type: array
                 items:
                   type: string
+        '400':
+          $ref: '#/components/responses/BadRequest'
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':
           $ref: '#/components/responses/Forbidden'
-        '404':
-          $ref: '#/components/responses/NotFound'
       x-required-roles:
       - STUDENT
   /students/me/recommendations:
     get:
       tags:
-      - Students
+      - StudentDiscovery
       summary: Récupère les recommandations personnalisées de bourses basées sur le parcours académique et le domaine
+      description: |-
+        Classement déterministe, explicable et non compensatoire réutilisant le moteur `SF-040` sans écriture dans
+        `eligibility_evaluations` (zéro appel Gemini). Exclut les bourses non publiées, expirées et `INCOMPATIBLE`.
+        Priorise `POTENTIALLY_COMPATIBLE` (`strongMatches`), puis `TO_VERIFY` et `TO_COMPLETE` (`toCompleteOrVerify`).
+        En mode démarrage à froid (`coldStart=true`), aucune préférence n'est inventée et les offres ouvertes sont
+        exposées uniquement dans `toCompleteOrVerify`. Autorisé avant vérification email (`emailVerified=false`).
       operationId: getMyRecommendations
+      parameters:
+      - name: limit
+        in: query
+        required: false
+        description: Nombre maximal de recommandations retournées par groupe (1..50, défaut 20)
+        schema:
+          type: integer
+          minimum: 1
+          maximum: 50
+          default: 20
       responses:
         '200':
           description: Recommandations structurées en 2 groupes (Forte pertinence vs À compléter/vérifier) avec motifs explicites
@@ -390,6 +521,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/RecommendationsResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':
@@ -442,6 +575,8 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '403':
           $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
         '400':
           $ref: '#/components/responses/BadRequest'
       x-required-roles:
@@ -571,6 +706,7 @@ paths:
         '403':
           $ref: '#/components/responses/Forbidden'
       x-required-roles:
+      - USER
       - STUDENT
       - ORGANIZATION
       - CURATOR
@@ -597,6 +733,7 @@ paths:
         '404':
           $ref: '#/components/responses/NotFound'
       x-required-roles:
+      - USER
       - STUDENT
       - ORGANIZATION
       - CURATOR
@@ -615,6 +752,7 @@ paths:
         '403':
           $ref: '#/components/responses/Forbidden'
       x-required-roles:
+      - USER
       - STUDENT
       - ORGANIZATION
       - CURATOR
@@ -623,7 +761,11 @@ paths:
     get:
       tags:
       - Organizations
-      summary: Récupère le profil institutionnel de l'organisme connecté, son plan actif et ses évaluateurs
+      summary: Récupère le profil institutionnel de l'organisme connecté, son plan actif et ses membres
+      description: >-
+        Exige `activeWorkspace=ORGANIZATION`, une appartenance `ACTIVE` et un organisme `VERIFIED`.
+        Si l'en-tête optionnel `X-Organization-Id` est fourni, il doit être un UUID valide (`400` sinon)
+        et correspondre strictement à l'`activeOrganizationId` de la session (`403` sinon).
       operationId: getMyOrganizationProfile
       responses:
         '200':
@@ -632,6 +774,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/OrganizationProfile'
+        '400':
+          $ref: '#/components/responses/BadRequest'
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':
@@ -649,7 +793,10 @@ paths:
     put:
       tags:
       - Organizations
-      summary: Met à jour les informations institutionnelles de l'organisme
+      summary: Met à jour les informations institutionnelles de l'organisme (OWNER ou ORG_ADMIN uniquement)
+      description: >-
+        Réservé aux membres `ACTIVE` détenant la responsabilité `OWNER` ou `ORG_ADMIN` sur l'organisme `VERIFIED` actif
+        (`403` pour `MANAGER` et `EVALUATOR`). Contrôle strict de `X-Organization-Id` s'il est fourni.
       operationId: updateMyOrganizationProfile
       requestBody:
         required: true
@@ -1131,6 +1278,10 @@ paths:
           $ref: '#/components/responses/BadRequest'
         '404':
           $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
       x-required-roles:
       - CURATOR
       - ADMIN
@@ -1328,6 +1479,8 @@ paths:
           $ref: '#/components/responses/BadRequest'
         '404':
           $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
       x-required-roles:
       - CURATOR
       - ADMIN
@@ -1393,6 +1546,11 @@ paths:
       tags:
       - Admin
       summary: Accorde, suspend ou rejette l'accréditation d'un compte organisme financeur
+      description: >-
+        Met à jour le statut de vérification d'un organisme (`VERIFIED`, `SUSPENDED`, `REJECTED`).
+        Toute suspension ou révocation d'accréditation entraîne la révocation immédiate et ciblée des sessions actives
+        positionnées sur cet organisme (`ORG_ACCESS_REVOKED`) et de leurs refresh tokens associés, sans impacter
+        l'espace `STUDENT`, les sessions des autres organismes ni `tokenVersion`, avec journalisation `ORG_VERIFICATION`.
       operationId: verifyOrganizationAccount
       parameters:
       - name: organizationId
@@ -1421,6 +1579,8 @@ paths:
           $ref: '#/components/responses/BadRequest'
         '404':
           $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
       x-required-roles:
       - ADMIN
   /admin/audit-logs:
@@ -1465,32 +1625,46 @@ paths:
                 $ref: '#/components/schemas/AuthResponse'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
         '429':
           $ref: '#/components/responses/TooManyRequests'
-      description: Effectue une rotation du refresh token transporté par cookie sécurisé (`HttpOnly`, `Secure`, `SameSite=Lax`).
-        Toute réutilisation d'un refresh token déjà consommé révoque immédiatement la famille de session. Lorsque le transport
-        cookie est actif, exige une origine CORS explicitement autorisée et une protection CSRF dédiée.
+      description: Effectue une rotation stricte (sans fenêtre de grâce) du refresh token transporté par le cookie sécurisé
+        `sf_refresh` (`HttpOnly`, `Secure` en production, `SameSite=Lax`, `Path=/api/v1/auth`). Exige systématiquement une
+        origine CORS autorisée (`Origin`/`Referer`) ainsi que le cookie `XSRF-TOKEN` (`Path=/`, `SameSite=Lax`) et l'en-tête
+        `X-XSRF-TOKEN` signés et liés cryptographiquement à la session (sinon `403 Forbidden`). Toute réutilisation confirmée
+        d'un refresh token déjà consommé révoque immédiatement et de façon persistée la session et sa famille de jetons
+        (`REUSE_DETECTED`, audit `REFRESH_TOKEN_REUSE_DETECTED`) avant de retourner `401 Unauthorized` avec effacement des
+        cookies. Le frontend doit coordonner les appels simultanés (`single-flight` / multi-onglets).
   /auth/logout:
     post:
       tags:
       - Auth
-      summary: Revoke session/refresh token and clear cookie
+      summary: Revoke current session/refresh token family and clear auth cookies
       operationId: logoutUser
       responses:
         '204':
-          description: Revoke session/refresh token and clear cookie
+          description: Current session revoked and auth cookies cleared
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':
           $ref: '#/components/responses/Forbidden'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
       x-required-roles:
+      - USER
       - STUDENT
       - ORGANIZATION
       - CURATOR
       - ADMIN
-      description: Révoque la session et les refresh tokens côté serveur (avec incrément de révocation et effacement du cookie
-        `HttpOnly`). Un JWT d'accès résiduel est invalidé sur les opérations sensibles et organisationnelles grâce aux contrôles
-        serveur `tokenVersion`, `user.active` et `OrganizationMembership.status=ACTIVE`.
+      description: Révoque uniquement la session courante et sa famille de refresh tokens côté serveur (`LOGOUT`, audit
+        `AUTH_LOGOUT`) sans incrémenter `users.token_version`, afin de conserver les autres appareils connectés (`tokenVersion`
+        reste réservé à la réinitialisation du mot de passe, la désactivation du compte, les changements sensibles de rôles ou
+        une future déconnexion globale). Efface les cookies `sf_refresh` (`Path=/api/v1/auth`) et `XSRF-TOKEN` (`Path=/`) avec
+        les mêmes attributs `SameSite=Lax` et `Secure`, exige la protection CSRF (`Origin`/`Referer` + `XSRF-TOKEN` /
+        `X-XSRF-TOKEN`) pour toute révocation fondée sur les cookies, et assure un comportement idempotent cohérent. Tout JWT
+        d'accès résiduel de la session révoquée est immédiatement invalidé grâce aux contrôles serveur (`auth_sessions`,
+        `tokenVersion`, `user.active` et `OrganizationMembership.status=ACTIVE`).
   /auth/password/forgot:
     post:
       tags:
@@ -2064,6 +2238,11 @@ paths:
       tags:
       - AI
       summary: Extract scholarship information and source evidence; never publish automatically
+      description: |-
+        Extrait des informations structurées et des preuves vérifiables à partir d'un texte d'annonce de bourse (`sourceText`), sans jamais publier automatiquement ni modifier une bourse existante.
+        - **SF-050 (`sourceUrl` seul interdit)** : fournir `sourceUrl` sans `sourceText` retourne `422 Unprocessable Entity` (la récupération HTTP/scraping relève de `SF-051` pour maîtriser SSRF).
+        - **Protection anti-hallucination** : toute valeur non justifiée par le texte source reste `null` ou est signalée en avertissement (`UNVERIFIED_EXCERPT`/`AMBIGUOUS`/`CONFLICTING`).
+        - **Confidentialité** : ne jamais transmettre de données personnelles étudiantes.
       operationId: extractScholarshipWithGemini
       x-required-roles:
       - ADMIN
@@ -2161,6 +2340,151 @@ paths:
           $ref: '#/components/responses/Conflict'
         '422':
           $ref: '#/components/responses/UnprocessableEntity'
+  /admin/ingestion/preview:
+    post:
+      tags:
+      - Ingestion
+      summary: Preview and safely fetch a public official scholarship URL (no AI call, no auto-publish)
+      description: 'Validates HTTPS, official source allowlist, SSRF/DNS protections, redirects, size/time limits, and MIME type; extracts and cleans HTML content (preserving tables, lists, application links, and PDF links) without invoking Gemini or creating any scholarship draft.'
+      operationId: previewIngestionUrl
+      x-required-roles:
+      - ADMIN
+      - CURATOR
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/IngestionPreviewRequest'
+      responses:
+        '200':
+          description: Cleaned preview extracted from an allowed official source
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/IngestionPreviewResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '502':
+          $ref: '#/components/responses/BadGateway'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+        '504':
+          $ref: '#/components/responses/GatewayTimeout'
+  /admin/ingestion/documents/preview:
+    post:
+      tags:
+      - Ingestion
+      summary: Preview and safely extract text/structure from a public official PDF or DOCX document (no AI call, no OCR, no auto-publish)
+      description: 'Validates HTTPS, official source allowlist, SSRF/DNS protections, size/time limits, MIME and real file magic signatures; extracts text, tables, links, and provenance from text PDF or DOCX documents without invoking Gemini, running OCR, or creating any scholarship draft.'
+      operationId: previewIngestionDocument
+      x-required-roles:
+      - ADMIN
+      - CURATOR
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DocumentPreviewRequest'
+      responses:
+        '200':
+          description: Document preview extracted (including EXTRACTED, PARTIAL, OCR_REQUIRED, or EMPTY business statuses)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DocumentPreviewResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '502':
+          $ref: '#/components/responses/BadGateway'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+        '504':
+          $ref: '#/components/responses/GatewayTimeout'
+  /admin/ingestion/sources:
+    get:
+      tags:
+      - Ingestion
+      summary: List ingestion policies linked 1:1 to official sources
+      operationId: listIngestionSourcePolicies
+      x-required-roles:
+      - ADMIN
+      - CURATOR
+      responses:
+        '200':
+          description: List of official source ingestion policies
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/IngestionSourcePolicy'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+  /admin/ingestion/sources/{sourceId}:
+    patch:
+      tags:
+      - Ingestion
+      summary: Update or enable/disable an official source ingestion policy (ADMIN only)
+      operationId: updateIngestionSourcePolicy
+      x-required-roles:
+      - ADMIN
+      parameters:
+      - name: sourceId
+        in: path
+        required: true
+        schema:
+          type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateIngestionSourcePolicyRequest'
+      responses:
+        '200':
+          description: Updated ingestion source policy
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/IngestionSourcePolicy'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
   /admin/ingestion/jobs:
     get:
       tags:
@@ -2245,6 +2569,509 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
+  /admin/ingestion/schedules:
+    get:
+      tags:
+      - Ingestion
+      summary: List per-source scheduled ingestion configurations (SF-051D)
+      operationId: listIngestionSchedules
+      x-required-roles:
+      - ADMIN
+      - CURATOR
+      responses:
+        '200':
+          description: List per-source ingestion schedules
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/IngestionSchedule'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+  /admin/ingestion/schedules/{sourceId}:
+    put:
+      tags:
+      - Ingestion
+      summary: Create or update per-source scheduled ingestion configuration (ADMIN only, SF-051D)
+      operationId: upsertIngestionSchedule
+      x-required-roles:
+      - ADMIN
+      parameters:
+      - name: sourceId
+        in: path
+        required: true
+        schema:
+          type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpsertIngestionScheduleRequest'
+      responses:
+        '200':
+          description: Updated per-source schedule
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/IngestionSchedule'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+  /admin/ingestion/schedules/{sourceId}/trigger:
+    post:
+      tags:
+      - Ingestion
+      summary: Manually trigger a scheduled source run respecting distributed lease locks and quotas (ADMIN only, SF-051D)
+      operationId: triggerIngestionScheduleNow
+      x-required-roles:
+      - ADMIN
+      parameters:
+      - name: sourceId
+        in: path
+        required: true
+        schema:
+          type: string
+      responses:
+        '202':
+          description: Triggered source ingestion job
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/IngestionJob'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+  /admin/ingestion/dashboard:
+    get:
+      tags:
+      - Ingestion
+      summary: Consolidated ingestion monitoring and AI cost governance dashboard (SF-051D)
+      operationId: getIngestionDashboard
+      x-required-roles:
+      - ADMIN
+      - CURATOR
+      responses:
+        '200':
+          description: Consolidated ingestion dashboard metrics distinguishing measured vs estimated indicators
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/IngestionDashboard'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+  /admin/discovery/sources:
+    get:
+      tags:
+      - Discovery
+      summary: List configured automated discovery sources (SF-051E)
+      operationId: listDiscoverySources
+      x-required-roles:
+      - ADMIN
+      - CURATOR
+      responses:
+        '200':
+          description: List of discovery sources
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/DiscoverySource'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+    post:
+      tags:
+      - Discovery
+      summary: Register an authorized institutional discovery source (SF-051E)
+      operationId: createDiscoverySource
+      x-required-roles:
+      - ADMIN
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateDiscoverySourceRequest'
+      responses:
+        '201':
+          description: Discovery source created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DiscoverySource'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+  /admin/discovery/sources/{sourceId}:
+    patch:
+      tags:
+      - Discovery
+      summary: Update discovery source configuration or activation state (SF-051E)
+      operationId: updateDiscoverySource
+      x-required-roles:
+      - ADMIN
+      parameters:
+      - name: sourceId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateDiscoverySourceRequest'
+      responses:
+        '200':
+          description: Discovery source updated
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DiscoverySource'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /admin/discovery/runs:
+    get:
+      tags:
+      - Discovery
+      summary: List recent automated discovery runs (SF-051E)
+      operationId: listDiscoveryRuns
+      x-required-roles:
+      - ADMIN
+      - CURATOR
+      parameters:
+      - $ref: '#/components/parameters/PageParam'
+      - $ref: '#/components/parameters/SizeParam'
+      responses:
+        '200':
+          description: Recent discovery runs
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/DiscoveryRun'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+    post:
+      tags:
+      - Discovery
+      summary: Start a bounded discovery run on an authorized discovery source (SF-051E)
+      operationId: startDiscoveryRun
+      x-required-roles:
+      - ADMIN
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/StartDiscoveryRunRequest'
+      responses:
+        '202':
+          description: Discovery run executed/accepted
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DiscoveryRun'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+  /admin/discovery/runs/{runId}:
+    get:
+      tags:
+      - Discovery
+      summary: Get details of a specific discovery run (SF-051E)
+      operationId: getDiscoveryRun
+      x-required-roles:
+      - ADMIN
+      - CURATOR
+      parameters:
+      - name: runId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        '200':
+          description: Discovery run details
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DiscoveryRun'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /admin/discovery/candidates:
+    get:
+      tags:
+      - Discovery
+      summary: Search and filter discovered scholarship candidates (SF-051E)
+      operationId: listDiscoveryCandidates
+      x-required-roles:
+      - ADMIN
+      - CURATOR
+      parameters:
+      - $ref: '#/components/parameters/PageParam'
+      - $ref: '#/components/parameters/SizeParam'
+      - name: sourceId
+        in: query
+        required: false
+        schema:
+          type: string
+          format: uuid
+      - name: status
+        in: query
+        required: false
+        schema:
+          $ref: '#/components/schemas/DiscoveryCandidateStatus'
+      - name: relevanceBand
+        in: query
+        required: false
+        schema:
+          $ref: '#/components/schemas/DiscoveryRelevanceBand'
+      - name: language
+        in: query
+        required: false
+        schema:
+          type: string
+      - name: minScore
+        in: query
+        required: false
+        schema:
+          type: integer
+          minimum: 0
+          maximum: 100
+      responses:
+        '200':
+          description: Paginated discovered candidates
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DiscoveryCandidatePage'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+  /admin/discovery/candidates/{candidateId}:
+    get:
+      tags:
+      - Discovery
+      summary: Get detailed discovered candidate with score reasons and linked documents (SF-051E)
+      operationId: getDiscoveryCandidate
+      x-required-roles:
+      - ADMIN
+      - CURATOR
+      parameters:
+      - name: candidateId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        '200':
+          description: Candidate details
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DiscoveryCandidate'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /admin/discovery/candidates/{candidateId}/accept:
+    post:
+      tags:
+      - Discovery
+      summary: Accept a discovered candidate for future ingestion (SF-051E)
+      operationId: acceptDiscoveryCandidate
+      x-required-roles:
+      - ADMIN
+      - CURATOR
+      parameters:
+      - name: candidateId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DiscoveryDecisionRequest'
+      responses:
+        '200':
+          description: Candidate accepted
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DiscoveryCandidate'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+  /admin/discovery/candidates/{candidateId}/reject:
+    post:
+      tags:
+      - Discovery
+      summary: Reject a discovered candidate without irreversible deletion (SF-051E)
+      operationId: rejectDiscoveryCandidate
+      x-required-roles:
+      - ADMIN
+      - CURATOR
+      parameters:
+      - name: candidateId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DiscoveryDecisionRequest'
+      responses:
+        '200':
+          description: Candidate rejected
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DiscoveryCandidate'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+  /admin/discovery/candidates/{candidateId}/ingest:
+    post:
+      tags:
+      - Discovery
+      summary: Submit an accepted candidate to the governed SF-051C ingestion pipeline (SF-051E)
+      operationId: ingestDiscoveryCandidate
+      x-required-roles:
+      - ADMIN
+      - CURATOR
+      parameters:
+      - name: candidateId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DiscoveryIngestRequest'
+      responses:
+        '202':
+          description: Ingestion job launched for discovered candidate
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/IngestionJob'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+  /admin/discovery/dashboard:
+    get:
+      tags:
+      - Discovery
+      summary: Consolidated discovery metrics dashboard distinguishing measured vs estimated savings (SF-051E)
+      operationId: getDiscoveryDashboard
+      x-required-roles:
+      - ADMIN
+      - CURATOR
+      responses:
+        '200':
+          description: Consolidated discovery dashboard
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DiscoveryDashboard'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
   /curation/scholarships:
     get:
       tags:
@@ -2262,6 +3089,11 @@ paths:
         required: false
         schema:
           $ref: '#/components/schemas/PublicationStatus'
+      - name: curationStatus
+        in: query
+        required: false
+        schema:
+          $ref: '#/components/schemas/CurationStatus'
       responses:
         '200':
           description: List pending review scholarship drafts
@@ -2269,6 +3101,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ScholarshipDraftPage'
+        '400':
+          $ref: '#/components/responses/BadRequest'
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':
@@ -2765,16 +3599,19 @@ paths:
     post:
       tags:
       - Auth
-      summary: Bascule l'espace actif (STUDENT / ORGANIZATION / CURATOR / ADMIN) et le contexte organisme en session
+      summary: Bascule l'espace actif (USER / STUDENT / ORGANIZATION / CURATOR / ADMIN) et le contexte organisme en session
       description: >-
         Valide côté backend que `targetRole` figure dans les espaces réellement accessibles du compte (`availableWorkspaces`
-        / `grantedRoles` : `STUDENT`, `ORGANIZATION`, `CURATOR`, `ADMIN` ; sinon `403 Forbidden`), tout en préservant la
+        / `grantedRoles` : `USER`, `STUDENT`, `ORGANIZATION`, `CURATOR`, `ADMIN` ; sinon `403 Forbidden`), tout en préservant la
         distinction logique entre rôles attribués (`grantedRoles`), espaces disponibles (`availableWorkspaces`) et espace actif
-        (`activeWorkspace`). Lorsque `targetRole=ORGANIZATION`, `organizationId` est obligatoire et l'utilisateur doit détenir
-        un `OrganizationMembership` `ACTIVE` sur cet organisme `VERIFIED`. Lorsque `targetRole` vaut `STUDENT`, `CURATOR` ou
-        `ADMIN`, `organizationId` doit être absent ou `null` (sinon `400 BadRequest`). La bascule ne crée ni rôle ni permission.
+        (`activeWorkspace`). Exige `Authorization: Bearer` sans aucun fallback par cookie, contrôle `Origin`/`Referer`,
+        isole strictement la bascule à la session courante et enregistre un audit `WORKSPACE_SWITCHED`. Lorsque
+        `targetRole=ORGANIZATION`, `organizationId` est obligatoire et l'utilisateur doit détenir un `OrganizationMembership`
+        `ACTIVE` sur cet organisme `VERIFIED`. Lorsque `targetRole` vaut `USER`, `STUDENT`, `CURATOR` ou `ADMIN`, `organizationId` doit
+        être absent ou `null` (sinon `400 BadRequest`). La bascule ne crée ni rôle ni permission.
       operationId: switchWorkspace
       x-required-roles:
+      - USER
       - STUDENT
       - ORGANIZATION
       - CURATOR
@@ -2800,6 +3637,8 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
   /admin/users/{userId}/roles:
     put:
       tags:
@@ -2990,12 +3829,16 @@ paths:
       tags:
       - PartnershipRequests
       summary: Crée un brouillon (`DRAFT`) de demande de partenariat organisme
-      description: Autorisé pour un compte `STUDENT` même lorsque `emailVerified=false`. Les champs obligatoires complets
+      description: Autorisé pour tout compte authentifié (`USER`, `STUDENT`, etc.) même lorsque `emailVerified=false`. Les champs obligatoires complets
         ne sont exigés qu'à la soumission (`/submit`). Refuse les doublons actifs pour le même organisme / numéro d'enregistrement
         (409) ; permet une nouvelle demande après rejet ou pour un autre organisme distinct.
       operationId: createPartnershipRequestDraft
       x-required-roles:
+      - USER
       - STUDENT
+      - ORGANIZATION
+      - CURATOR
+      - ADMIN
       requestBody:
         required: true
         content:
@@ -3024,7 +3867,11 @@ paths:
       summary: Liste les demandes de partenariat créées par l'utilisateur connecté
       operationId: listMyPartnershipRequests
       x-required-roles:
+      - USER
       - STUDENT
+      - ORGANIZATION
+      - CURATOR
+      - ADMIN
       responses:
         '200':
           description: Demandes de partenariat du demandeur
@@ -3045,7 +3892,11 @@ paths:
       summary: Consulte le détail d'une demande de partenariat appartenant à l'utilisateur connecté
       operationId: getMyPartnershipRequest
       x-required-roles:
+      - USER
       - STUDENT
+      - ORGANIZATION
+      - CURATOR
+      - ADMIN
       parameters:
       - name: requestId
         in: path
@@ -3072,7 +3923,11 @@ paths:
       description: Autorisé même lorsque `emailVerified=false`. Refusé en 409 si le statut n'est pas `DRAFT` ou `MORE_INFO_REQUIRED`.
       operationId: updateMyPartnershipRequestDraft
       x-required-roles:
+      - USER
       - STUDENT
+      - ORGANIZATION
+      - CURATOR
+      - ADMIN
       parameters:
       - name: requestId
         in: path
@@ -3112,7 +3967,11 @@ paths:
         signature réelle (magic bytes). Aucune URL publique permanente n''est exposée.'
       operationId: uploadPartnershipRequestDocument
       x-required-roles:
+      - USER
       - STUDENT
+      - ORGANIZATION
+      - CURATOR
+      - ADMIN
       parameters:
       - name: requestId
         in: path
@@ -3164,7 +4023,11 @@ paths:
         `X-Content-Type-Options: nosniff`.'
       operationId: downloadMyPartnershipDocument
       x-required-roles:
+      - USER
       - STUDENT
+      - ORGANIZATION
+      - CURATOR
+      - ADMIN
       parameters:
       - name: requestId
         in: path
@@ -3197,7 +4060,11 @@ paths:
       summary: Supprime un justificatif tant que la demande est modifiable (DRAFT ou MORE_INFO_REQUIRED)
       operationId: deleteMyPartnershipDocument
       x-required-roles:
+      - USER
       - STUDENT
+      - ORGANIZATION
+      - CURATOR
+      - ADMIN
       parameters:
       - name: requestId
         in: path
@@ -3230,7 +4097,11 @@ paths:
         incomplet).
       operationId: submitPartnershipRequest
       x-required-roles:
+      - USER
       - STUDENT
+      - ORGANIZATION
+      - CURATOR
+      - ADMIN
       parameters:
       - name: requestId
         in: path
@@ -3611,10 +4482,24 @@ components:
         application/json:
           schema:
             $ref: '#/components/schemas/ApiError'
+    BadGateway:
+      description: Erreur amont lors de la récupération HTTP d'une source officielle externe
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiError'
+    GatewayTimeout:
+      description: Délai d'attente dépassé lors de la récupération HTTP d'une source officielle externe
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiError'
   schemas:
     UserRole:
       type: string
+      description: Rôles plateforme attribuables. USER représente l'espace compte générique (SF-016), distinct des rôles métier STUDENT, ORGANIZATION, CURATOR et ADMIN.
       enum:
+      - USER
       - STUDENT
       - ORGANIZATION
       - CURATOR
@@ -3788,8 +4673,7 @@ components:
           type: array
           minItems: 1
           uniqueItems: true
-          description: Source de vérité contractuelle unique des rôles attribués par le backend (STUDENT conservé lors de
-            l'ajout de ORGANIZATION).
+          description: Source de vérité contractuelle unique des rôles attribués par le backend (conservation des rôles existants USER/STUDENT lors de l'ajout de ORGANIZATION ou de l'activation STUDENT).
           items:
             $ref: '#/components/schemas/UserRole'
         availableWorkspaces:
@@ -3829,6 +4713,54 @@ components:
           readOnly: true
           description: 'DÉPRÉCIÉ (v1.2) : dérivé côté serveur depuis `activeOrganizationId` ou `studentProfileId` pour compatibilité
             transitoire uniquement.'
+    RegisterAccountRequest:
+      type: object
+      description: Charge utile d'inscription publique pour un compte utilisateur générique sans profil étudiant (SF-016). Aucun champ de rôle ni champ académique n'est accepté.
+      required:
+      - firstName
+      - lastName
+      - email
+      - password
+      - termsAccepted
+      - privacyNoticeAcknowledged
+      properties:
+        firstName:
+          type: string
+          minLength: 1
+          maxLength: 100
+        lastName:
+          type: string
+          minLength: 1
+          maxLength: 100
+        email:
+          type: string
+          format: email
+        password:
+          type: string
+          format: password
+          minLength: 8
+        termsAccepted:
+          type: boolean
+          description: Acceptation obligatoire des conditions générales d'utilisation.
+        privacyNoticeAcknowledged:
+          type: boolean
+          description: Confirmation obligatoire de prise de connaissance de la politique de confidentialité.
+    StudentProfileActivationResponse:
+      type: object
+      description: Réponse contractuelle explicite de l'activation volontaire et idempotente du profil étudiant (SF-016).
+      required:
+      - studentProfileId
+      - newlyActivated
+      - user
+      properties:
+        studentProfileId:
+          type: string
+          description: Identifiant UUID du StudentProfile unique associé à l'utilisateur.
+        newlyActivated:
+          type: boolean
+          description: true lors de la première activation, false lors d'un appel idempotent sur un compte disposant déjà de l'espace STUDENT.
+        user:
+          $ref: '#/components/schemas/UserAccount'
     RegisterStudentRequest:
       type: object
       required:
@@ -3946,13 +4878,16 @@ components:
           type: integer
         isMinor:
           type: boolean
+          nullable: true
         guardianConsentVerified:
           type: boolean
           nullable: true
         nationality:
           type: string
+          nullable: true
         residenceCountry:
           type: string
+          nullable: true
         city:
           type: string
         highestDiplomaObtained:
@@ -4050,20 +4985,32 @@ components:
       properties:
         firstName:
           type: string
+          minLength: 1
+          maxLength: 100
         lastName:
           type: string
+          minLength: 1
+          maxLength: 100
         nationality:
           type: string
+          minLength: 1
+          maxLength: 100
         residenceCountry:
           type: string
+          minLength: 1
+          maxLength: 100
         city:
           type: string
+          maxLength: 120
         birthYear:
           type: integer
+          minimum: 1920
+          maximum: 2100
         highestDiplomaObtained:
           $ref: '#/components/schemas/AcademicLevel'
         highestDiplomaName:
           type: string
+          maxLength: 200
         currentStudyLevel:
           $ref: '#/components/schemas/AcademicLevel'
         targetStudyLevel:
@@ -4072,8 +5019,10 @@ components:
           $ref: '#/components/schemas/StudyDomain'
         currentInstitution:
           type: string
+          maxLength: 200
         academicYear:
           type: string
+          maxLength: 32
         averageGrade:
           type: number
           format: float
@@ -4215,10 +5164,14 @@ components:
           type: string
         organizationId:
           type: string
+          nullable: true
         organizationName:
           type: string
         organizationType:
-          $ref: '#/components/schemas/OrganizationType'
+          type: string
+          nullable: true
+          allOf:
+          - $ref: '#/components/schemas/OrganizationType'
         hostCountry:
           type: string
         fundingType:
@@ -4369,6 +5322,16 @@ components:
         missingFieldKey:
           type: string
           nullable: true
+        ruleCode:
+          type: string
+          description: Stable machine-readable criterion rule code (e.g. ELIG_NATIONALITY_MATCH) for i18n
+        blocking:
+          type: boolean
+          description: True when this criterion is mandatory and can block eligibility
+        recommendedAction:
+          type: string
+          nullable: true
+          description: Actionable recommendation for the student when information is missing or requires verification
     EligibilityReport:
       type: object
       required:
@@ -4411,6 +5374,19 @@ components:
           type: array
           items:
             type: string
+        ruleSetVersion:
+          type: string
+          description: Identifier of the deterministic eligibility rule set version used for evaluation
+        compatibilityScore:
+          type: integer
+          minimum: 0
+          maximum: 100
+          description: Non-compensatory profile compatibility score (0..100); never a guarantee or admission probability
+        dataCompletenessRate:
+          type: integer
+          minimum: 0
+          maximum: 100
+          description: Percentage of applicable mandatory criteria for which student data is available
     EvaluatedScholarshipItem:
       type: object
       required:
@@ -4421,6 +5397,11 @@ components:
           $ref: '#/components/schemas/Scholarship'
         report:
           $ref: '#/components/schemas/EligibilityReport'
+        savedAt:
+          type: string
+          format: date-time
+          nullable: true
+          description: UTC timestamp when the student saved this scholarship to favorites
     RecommendationItem:
       type: object
       required:
@@ -4439,6 +5420,17 @@ components:
             type: string
         preferenceScore:
           type: integer
+          minimum: 0
+          maximum: 100
+          description: Explicit preference alignment score (0..100, migrated from legacy frontend 0..3 scale); neutral 50 when preferences are empty; never an admission probability
+        recommendationScore:
+          type: integer
+          minimum: 0
+          maximum: 100
+          description: Deterministic orthogonal ranking score (0..100) without double-counting SF-040 criteria; never an admission probability
+        saved:
+          type: boolean
+          description: True when this scholarship is currently saved in the student's favorites
     RecommendationsResponse:
       type: object
       required:
@@ -4456,6 +5448,20 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/RecommendationItem'
+        algorithmVersion:
+          type: string
+          description: Version identifier of the deterministic recommendation algorithm (e.g. sf-rec-1.0.0)
+        evaluatedAt:
+          type: string
+          format: date
+          description: Explicit reference date used for evaluation and deadline urgency
+        coldStart:
+          type: boolean
+          description: True when the student has not yet supplied any core academic attribute (generic discovery mode)
+        totalCandidatesEvaluated:
+          type: integer
+          minimum: 0
+          description: Number of active published candidate scholarships evaluated in this run
     AnonymizedCandidateProfile:
       type: object
       required:
@@ -4791,19 +5797,28 @@ components:
       properties:
         officialName:
           type: string
+          minLength: 2
+          maxLength: 200
         address:
           type: string
+          maxLength: 300
         website:
           type: string
+          maxLength: 500
         contactEmail:
           type: string
           format: email
+          maxLength: 255
         contactPersonName:
           type: string
+          minLength: 2
+          maxLength: 150
         contactPersonRole:
           type: string
+          maxLength: 150
         description:
           type: string
+          maxLength: 4000
     CommercialSubscription:
       type: object
       required:
@@ -4850,7 +5865,7 @@ components:
         summaryNote:
           type: string
         updatedFields:
-          $ref: '#/components/schemas/UpsertScholarshipRequest'
+          $ref: '#/components/schemas/UpdateScholarshipDraftRequest'
     OfficialSource:
       type: object
       required:
@@ -5035,6 +6050,7 @@ components:
       - ADMIN_MANUAL
       - ORGANIZATION_SUBMISSION
       - AUTOMATED_IMPORT
+      - AI_ASSISTED
     AcademicRecord:
       type: object
       required:
@@ -5249,6 +6265,8 @@ components:
           description: Issuer reference, even when it has no SCHOLARFIND account
         issuerOrganizationName:
           type: string
+        organizationType:
+          $ref: '#/components/schemas/OrganizationType'
         hostCountry:
           type: string
         fundingType:
@@ -5266,6 +6284,10 @@ components:
         durationMonths:
           type: integer
           minimum: 1
+          nullable: true
+        slotsAvailable:
+          type: integer
+          minimum: 0
           nullable: true
         description:
           type: string
@@ -5309,6 +6331,15 @@ components:
           nullable: true
         publicationStatus:
           $ref: '#/components/schemas/PublicationStatus'
+        curationStatus:
+          $ref: '#/components/schemas/CurationStatus'
+        lastVerifiedAt:
+          type: string
+          format: date
+          nullable: true
+        verifiedByCurator:
+          type: string
+          nullable: true
         acquisitionChannel:
           $ref: '#/components/schemas/ScholarshipAcquisitionChannel'
         issuerOrganizationId:
@@ -5419,11 +6450,36 @@ components:
         idempotencyKey:
           type: string
           maxLength: 128
+    AiEvidenceVerificationStatus:
+      type: string
+      description: Deterministic verification status of an extracted field evidence against the original source text.
+      enum:
+      - VERIFIED_EXACT
+      - VERIFIED_NORMALIZED
+      - UNVERIFIED_EXCERPT
+      - AMBIGUOUS
+      - CONFLICTING
+      - MISSING
+    AiTokenUsage:
+      type: object
+      description: Provider token usage reported for an AI extraction call.
+      properties:
+        promptTokens:
+          type: integer
+          minimum: 0
+          nullable: true
+        outputTokens:
+          type: integer
+          minimum: 0
+          nullable: true
+        totalTokens:
+          type: integer
+          minimum: 0
+          nullable: true
     AiExtractionEvidence:
       type: object
       required:
       - field
-      - sourceUrl
       - excerpt
       properties:
         field:
@@ -5431,9 +6487,22 @@ components:
         sourceUrl:
           type: string
           format: uri
+          nullable: true
         excerpt:
           type: string
           maxLength: 1200
+        extractedValue:
+          type: string
+          nullable: true
+        sourceLocation:
+          type: string
+          nullable: true
+        extractionStatus:
+          $ref: '#/components/schemas/AiEvidenceVerificationStatus'
+        warnings:
+          type: array
+          items:
+            type: string
         confidenceLabel:
           $ref: '#/components/schemas/AiConfidenceLabel'
     AiExtractedScholarshipDraft:
@@ -5445,6 +6514,11 @@ components:
         issuerOrganizationName:
           type: string
           nullable: true
+        organizationType:
+          type: string
+          nullable: true
+          allOf:
+          - $ref: '#/components/schemas/OrganizationType'
         hostCountry:
           type: string
           nullable: true
@@ -5458,6 +6532,22 @@ components:
           type: string
           format: date
           nullable: true
+        startDate:
+          type: string
+          format: date
+          nullable: true
+        durationMonths:
+          type: integer
+          minimum: 1
+          nullable: true
+        benefits:
+          type: array
+          items:
+            type: string
+        requiredDocuments:
+          type: array
+          items:
+            type: string
         criteria:
           $ref: '#/components/schemas/ScholarshipCriteria'
         financialSummary:
@@ -5467,6 +6557,10 @@ components:
           type: string
           nullable: true
         sourceUrl:
+          type: string
+          format: uri
+          nullable: true
+        applicationUrl:
           type: string
           format: uri
           nullable: true
@@ -5507,6 +6601,13 @@ components:
           type: string
         promptVersion:
           type: string
+        contentHash:
+          type: string
+          nullable: true
+        cached:
+          type: boolean
+        tokenUsage:
+          $ref: '#/components/schemas/AiTokenUsage'
         createdAt:
           type: string
           format: date-time
@@ -5528,6 +6629,13 @@ components:
           maxItems: 30
           items:
             type: string
+        targetUrls:
+          type: array
+          maxItems: 10
+          description: Optional explicit HTTPS URLs (HTML, PDF, or DOCX, each <= 1000 characters validated server-side) belonging to active official sources.
+          items:
+            type: string
+            format: uri
         query:
           type: string
           maxLength: 250
@@ -5539,6 +6647,14 @@ components:
         dryRun:
           type: boolean
           default: true
+        triggerAiExtraction:
+          type: boolean
+          default: false
+          description: Explicitly authorize passing newly collected non-duplicate content to Gemini (SF-050). Defaults to false to prevent unintentional token spend.
+        autoCreateDraft:
+          type: boolean
+          default: false
+          description: When true alongside triggerAiExtraction=true and dryRun=false, creates DRAFT/AI_ASSISTED records requiring mandatory human review (never auto-published).
     IngestionJobStatus:
       type: string
       enum:
@@ -5592,6 +6708,16 @@ components:
             type: string
         dryRun:
           type: boolean
+        triggerAiExtraction:
+          type: boolean
+        aiExtractionIds:
+          type: array
+          items:
+            type: string
+        createdDraftIds:
+          type: array
+          items:
+            type: string
     IngestionJobPage:
       type: object
       required:
@@ -5604,6 +6730,667 @@ components:
             $ref: '#/components/schemas/IngestionJob'
         page:
           $ref: '#/components/schemas/PageInfo'
+    IngestionScheduleState:
+      type: string
+      enum:
+      - PAUSED
+      - ACTIVE
+      - BACKOFF
+      - SUSPENDED
+    UpsertIngestionScheduleRequest:
+      type: object
+      required:
+      - enabled
+      - cronExpression
+      - timezone
+      properties:
+        enabled:
+          type: boolean
+          default: false
+        cronExpression:
+          type: string
+          maxLength: 120
+          description: Spring 6-field cron expression enforcing a minimum interval of 15 minutes between consecutive runs.
+        timezone:
+          type: string
+          maxLength: 64
+          default: UTC
+          description: Valid IANA timezone identifier (e.g. UTC, Europe/Brussels, Africa/Douala).
+        watchedUrls:
+          type: array
+          maxItems: 20
+          description: Explicit HTTPS URLs (each <= 1000 chars validated server-side) watched on this official source.
+          items:
+            type: string
+            format: uri
+        maxDocumentsPerRun:
+          type: integer
+          minimum: 1
+          maximum: 50
+          default: 10
+        aiExtractionEnabled:
+          type: boolean
+          default: false
+        autoCreateDraft:
+          type: boolean
+          default: false
+        maxAiCallsPerRun:
+          type: integer
+          minimum: 0
+          maximum: 20
+          default: 3
+        dailyAiBudgetUsd:
+          type: number
+          format: double
+          minimum: 0
+          maximum: 50
+          default: 0.10
+        maxConsecutiveFailures:
+          type: integer
+          minimum: 1
+          maximum: 20
+          default: 5
+    IngestionSchedule:
+      type: object
+      required:
+      - id
+      - officialSourceId
+      - sourceName
+      - enabled
+      - state
+      - cronExpression
+      - timezone
+      - watchedUrls
+      - maxDocumentsPerRun
+      - aiExtractionEnabled
+      - autoCreateDraft
+      - maxAiCallsPerRun
+      - dailyAiBudgetUsd
+      - consecutiveFailures
+      - maxConsecutiveFailures
+      - updatedAt
+      properties:
+        id:
+          type: string
+        officialSourceId:
+          type: string
+        sourceName:
+          type: string
+        enabled:
+          type: boolean
+        state:
+          $ref: '#/components/schemas/IngestionScheduleState'
+        cronExpression:
+          type: string
+        timezone:
+          type: string
+        watchedUrls:
+          type: array
+          items:
+            type: string
+            format: uri
+        maxDocumentsPerRun:
+          type: integer
+        aiExtractionEnabled:
+          type: boolean
+        autoCreateDraft:
+          type: boolean
+        maxAiCallsPerRun:
+          type: integer
+        dailyAiBudgetUsd:
+          type: number
+          format: double
+        consecutiveFailures:
+          type: integer
+        maxConsecutiveFailures:
+          type: integer
+        nextRunAt:
+          type: string
+          format: date-time
+          nullable: true
+        lastRunAt:
+          type: string
+          format: date-time
+          nullable: true
+        lastOutcome:
+          type: string
+          nullable: true
+        backoffUntil:
+          type: string
+          format: date-time
+          nullable: true
+        updatedAt:
+          type: string
+          format: date-time
+    IngestionDashboardCostMetrics:
+      type: object
+      required:
+      - measuredTotalTokensToday
+      - estimatedSavedTokensTotal
+      - estimatedCostTodayUsd
+      - configuredDailyBudgetUsd
+      - remainingDailyBudgetUsd
+      properties:
+        measuredTotalTokensToday:
+          type: integer
+          format: int64
+          minimum: 0
+          description: Actually measured Gemini tokens consumed today from ai_extractions.
+        estimatedSavedTokensTotal:
+          type: integer
+          format: int64
+          minimum: 0
+          description: Estimated tokens avoided via SHA-256 and HTTP 304 deduplication (clearly labeled as estimation).
+        estimatedCostTodayUsd:
+          type: number
+          format: double
+          minimum: 0
+          description: Estimated USD spend today derived from measured tokens.
+        configuredDailyBudgetUsd:
+          type: number
+          format: double
+          minimum: 0
+        remainingDailyBudgetUsd:
+          type: number
+          format: double
+          minimum: 0
+    IngestionDashboard:
+      type: object
+      required:
+      - schedulerGloballyEnabled
+      - ingestionMode
+      - aiMode
+      - watchedSourcesCount
+      - activeSchedulesCount
+      - suspendedSchedulesCount
+      - runningJobsCount
+      - succeededJobsCount
+      - failedJobsCount
+      - modifiedDocumentsCount
+      - duplicatesAvoidedCount
+      - draftsCreatedCount
+      - costMetrics
+      - generatedAt
+      properties:
+        schedulerGloballyEnabled:
+          type: boolean
+        ingestionMode:
+          type: string
+        aiMode:
+          type: string
+        watchedSourcesCount:
+          type: integer
+          minimum: 0
+        activeSchedulesCount:
+          type: integer
+          minimum: 0
+        suspendedSchedulesCount:
+          type: integer
+          minimum: 0
+        runningJobsCount:
+          type: integer
+          minimum: 0
+        succeededJobsCount:
+          type: integer
+          minimum: 0
+        failedJobsCount:
+          type: integer
+          minimum: 0
+        modifiedDocumentsCount:
+          type: integer
+          minimum: 0
+        duplicatesAvoidedCount:
+          type: integer
+          minimum: 0
+        draftsCreatedCount:
+          type: integer
+          minimum: 0
+        nextScheduledRunAt:
+          type: string
+          format: date-time
+          nullable: true
+        lastRunAt:
+          type: string
+          format: date-time
+          nullable: true
+        costMetrics:
+          $ref: '#/components/schemas/IngestionDashboardCostMetrics'
+        generatedAt:
+          type: string
+          format: date-time
+    DiscoverySourceType:
+      type: string
+      enum:
+      - HTML_CATALOG
+      - RSS
+      - ATOM
+      - SITEMAP_XML
+      - PUBLIC_API
+    DiscoveryRunStatus:
+      type: string
+      enum:
+      - RUNNING
+      - COMPLETED
+      - PARTIALLY_COMPLETED
+      - FAILED
+    DiscoveryRelevanceBand:
+      type: string
+      enum:
+      - HIGH_RELEVANCE
+      - REVIEW_REQUIRED
+      - LOW_RELEVANCE
+    DiscoveryCandidateStatus:
+      type: string
+      enum:
+      - DISCOVERED
+      - CLASSIFIED
+      - REVIEW_REQUIRED
+      - ACCEPTED
+      - DUPLICATE
+      - REJECTED
+      - QUEUED_FOR_INGESTION
+      - INGESTED
+      - FAILED
+    DiscoveryDeduplicationOutcome:
+      type: string
+      enum:
+      - NEW
+      - KNOWN
+      - NEW_EDITION
+      - MODIFIED
+      - PROBABLE_DUPLICATE
+      - CONFIRMED_DUPLICATE
+    CreateDiscoverySourceRequest:
+      type: object
+      required:
+      - officialSourceId
+      - name
+      - discoveryType
+      - entryUrl
+      properties:
+        officialSourceId:
+          type: string
+          format: uuid
+        name:
+          type: string
+          minLength: 2
+          maxLength: 200
+        discoveryType:
+          $ref: '#/components/schemas/DiscoverySourceType'
+        entryUrl:
+          type: string
+          format: uri
+        enabled:
+          type: boolean
+          default: false
+        maxDepth:
+          type: integer
+          minimum: 1
+          maximum: 2
+          default: 1
+        maxPagesPerRun:
+          type: integer
+          minimum: 1
+          maximum: 10
+          default: 5
+        maxCandidatesPerRun:
+          type: integer
+          minimum: 1
+          maximum: 30
+          default: 20
+        selectorConfig:
+          type: object
+          additionalProperties:
+            type: string
+    UpdateDiscoverySourceRequest:
+      type: object
+      properties:
+        name:
+          type: string
+          minLength: 2
+          maxLength: 200
+        enabled:
+          type: boolean
+        maxDepth:
+          type: integer
+          minimum: 1
+          maximum: 2
+        maxPagesPerRun:
+          type: integer
+          minimum: 1
+          maximum: 10
+        maxCandidatesPerRun:
+          type: integer
+          minimum: 1
+          maximum: 30
+        selectorConfig:
+          type: object
+          additionalProperties:
+            type: string
+    DiscoverySource:
+      type: object
+      required:
+      - id
+      - officialSourceId
+      - name
+      - discoveryType
+      - entryUrl
+      - enabled
+      - maxDepth
+      - maxPagesPerRun
+      - maxCandidatesPerRun
+      - updatedAt
+      properties:
+        id:
+          type: string
+          format: uuid
+        officialSourceId:
+          type: string
+          format: uuid
+        name:
+          type: string
+        discoveryType:
+          $ref: '#/components/schemas/DiscoverySourceType'
+        entryUrl:
+          type: string
+          format: uri
+        enabled:
+          type: boolean
+        maxDepth:
+          type: integer
+        maxPagesPerRun:
+          type: integer
+        maxCandidatesPerRun:
+          type: integer
+        selectorConfig:
+          type: object
+          additionalProperties:
+            type: string
+        updatedAt:
+          type: string
+          format: date-time
+    StartDiscoveryRunRequest:
+      type: object
+      required:
+      - discoverySourceId
+      properties:
+        discoverySourceId:
+          type: string
+          format: uuid
+    DiscoveryRun:
+      type: object
+      required:
+      - id
+      - discoverySourceId
+      - status
+      - pagesScanned
+      - linksAnalyzed
+      - newCandidatesCount
+      - knownCandidatesCount
+      - duplicatesCount
+      - lowRelevanceCount
+      - errorsCount
+      - warnings
+      - startedAt
+      properties:
+        id:
+          type: string
+          format: uuid
+        discoverySourceId:
+          type: string
+          format: uuid
+        status:
+          $ref: '#/components/schemas/DiscoveryRunStatus'
+        pagesScanned:
+          type: integer
+          minimum: 0
+        linksAnalyzed:
+          type: integer
+          minimum: 0
+        newCandidatesCount:
+          type: integer
+          minimum: 0
+        knownCandidatesCount:
+          type: integer
+          minimum: 0
+        duplicatesCount:
+          type: integer
+          minimum: 0
+        lowRelevanceCount:
+          type: integer
+          minimum: 0
+        errorsCount:
+          type: integer
+          minimum: 0
+        warnings:
+          type: array
+          items:
+            type: string
+        startedAt:
+          type: string
+          format: date-time
+        finishedAt:
+          type: string
+          format: date-time
+          nullable: true
+    DiscoveryCandidateDocument:
+      type: object
+      required:
+      - id
+      - documentUrl
+      - documentType
+      properties:
+        id:
+          type: string
+          format: uuid
+        documentUrl:
+          type: string
+          format: uri
+        documentType:
+          type: string
+        linkLabel:
+          type: string
+          nullable: true
+        contentSha256:
+          type: string
+          nullable: true
+    DiscoveryCandidate:
+      type: object
+      required:
+      - id
+      - discoverySourceId
+      - officialSourceId
+      - canonicalUrl
+      - title
+      - discoveryScore
+      - relevanceBand
+      - discoveryStatus
+      - deduplicationOutcome
+      - algorithmVersion
+      - positiveFactors
+      - negativeFactors
+      - classificationReasons
+      - attachedDocuments
+      - firstSeenAt
+      - lastSeenAt
+      properties:
+        id:
+          type: string
+          format: uuid
+        discoverySourceId:
+          type: string
+          format: uuid
+        officialSourceId:
+          type: string
+          format: uuid
+        discoveryRunId:
+          type: string
+          format: uuid
+          nullable: true
+        canonicalUrl:
+          type: string
+          format: uri
+        externalId:
+          type: string
+          nullable: true
+        title:
+          type: string
+        summary:
+          type: string
+          nullable: true
+        detectedLanguage:
+          type: string
+          nullable: true
+        publishedAt:
+          type: string
+          format: date-time
+          nullable: true
+        detectedDeadline:
+          type: string
+          format: date
+          nullable: true
+        campaignYear:
+          type: integer
+          nullable: true
+        contentSha256:
+          type: string
+          nullable: true
+        discoveryScore:
+          type: integer
+          minimum: 0
+          maximum: 100
+        relevanceBand:
+          $ref: '#/components/schemas/DiscoveryRelevanceBand'
+        discoveryStatus:
+          $ref: '#/components/schemas/DiscoveryCandidateStatus'
+        deduplicationOutcome:
+          $ref: '#/components/schemas/DiscoveryDeduplicationOutcome'
+        algorithmVersion:
+          type: string
+        positiveFactors:
+          type: array
+          items:
+            type: string
+        negativeFactors:
+          type: array
+          items:
+            type: string
+        classificationReasons:
+          type: array
+          items:
+            type: string
+        attachedDocuments:
+          type: array
+          items:
+            $ref: '#/components/schemas/DiscoveryCandidateDocument'
+        ingestionJobId:
+          type: string
+          format: uuid
+          nullable: true
+        reviewNote:
+          type: string
+          nullable: true
+        firstSeenAt:
+          type: string
+          format: date-time
+        lastSeenAt:
+          type: string
+          format: date-time
+    DiscoveryCandidatePage:
+      type: object
+      required:
+      - content
+      - page
+      properties:
+        content:
+          type: array
+          items:
+            $ref: '#/components/schemas/DiscoveryCandidate'
+        page:
+          $ref: '#/components/schemas/PageInfo'
+    DiscoveryDecisionRequest:
+      type: object
+      properties:
+        note:
+          type: string
+          maxLength: 500
+    DiscoveryIngestRequest:
+      type: object
+      properties:
+        triggerAiExtraction:
+          type: boolean
+          default: false
+        autoCreateDraft:
+          type: boolean
+          default: false
+    DiscoveryDashboard:
+      type: object
+      required:
+      - discoveryMode
+      - configuredSourcesCount
+      - enabledSourcesCount
+      - totalRunsCount
+      - totalLinksAnalyzed
+      - newCandidatesCount
+      - reviewRequiredCount
+      - acceptedCandidatesCount
+      - duplicateCandidatesCount
+      - rejectedCandidatesCount
+      - ingestedCandidatesCount
+      - discoveredDocumentsCount
+      - estimatedGeminiCallsAvoided
+      - estimatedSavedTokensTotal
+      - generatedAt
+      properties:
+        discoveryMode:
+          type: string
+        configuredSourcesCount:
+          type: integer
+          minimum: 0
+        enabledSourcesCount:
+          type: integer
+          minimum: 0
+        totalRunsCount:
+          type: integer
+          minimum: 0
+        totalLinksAnalyzed:
+          type: integer
+          minimum: 0
+        newCandidatesCount:
+          type: integer
+          minimum: 0
+        reviewRequiredCount:
+          type: integer
+          minimum: 0
+        acceptedCandidatesCount:
+          type: integer
+          minimum: 0
+        duplicateCandidatesCount:
+          type: integer
+          minimum: 0
+        rejectedCandidatesCount:
+          type: integer
+          minimum: 0
+        ingestedCandidatesCount:
+          type: integer
+          minimum: 0
+        discoveredDocumentsCount:
+          type: integer
+          minimum: 0
+        estimatedGeminiCallsAvoided:
+          type: integer
+          minimum: 0
+        estimatedSavedTokensTotal:
+          type: integer
+          format: int64
+          minimum: 0
+        lastRunAt:
+          type: string
+          format: date-time
+          nullable: true
+        generatedAt:
+          type: string
+          format: date-time
     OrganizationPlan:
       type: object
       required:
@@ -5971,6 +7758,10 @@ components:
       - ACCOUNT_STATUS
       - EMAIL_VERIFIED
       - PASSWORD_RESET
+      - REFRESH_TOKEN_REUSE_DETECTED
+      - AUTH_LOGOUT
+      - WORKSPACE_SWITCHED
+      - SESSION_REVOKED
       - PARTNERSHIP_SUBMITTED
       - PARTNERSHIP_REVIEW_STARTED
       - PARTNERSHIP_MORE_INFO_REQUESTED
@@ -5979,6 +7770,366 @@ components:
       - PARTNERSHIP_DOCUMENT_ACCESSED
       - USER_ROLE_CHANGED
       - ORG_MEMBERSHIP_CHANGED
+      - SCHOLARSHIP_SUBMITTED_FOR_REVIEW
+      - SCHOLARSHIP_PUBLISHED
+      - SCHOLARSHIP_ARCHIVED
+      - OFFICIAL_SOURCE_UPDATED
+      - DUPLICATE_RESOLVED
+      - AI_EXTRACTION_COMPLETED
+      - AI_DRAFT_CREATED
+      - INGESTION_PREVIEW_FETCHED
+      - INGESTION_SOURCE_POLICY_UPDATED
+      - INGESTION_JOB_STARTED
+      - INGESTION_JOB_COMPLETED
+      - INGESTION_JOB_FAILED
+    IngestionFetchStrategy:
+      type: string
+      enum:
+      - HTTP_HTML
+      - PDF_DIRECT
+      - API_RSS
+    IngestionPreviewRequest:
+      type: object
+      required:
+      - url
+      properties:
+        url:
+          type: string
+          format: uri
+          description: HTTPS URL of the official public scholarship page to preview (maximum 1000 characters, enforced server-side in UrlNormalizer; HTTP 422 if exceeded or non-HTTPS).
+        languageHint:
+          type: string
+          enum:
+          - fr
+          - en
+          - de
+          - es
+          nullable: true
+    IngestionPreviewResponse:
+      type: object
+      required:
+      - requestedUrl
+      - canonicalUrl
+      - finalUrl
+      - cleanedText
+      - contentSha256
+      - fetchedAt
+      - httpStatus
+      - contentType
+      - bytesDownloaded
+      - applicationLinks
+      - pdfLinks
+      - warnings
+      properties:
+        requestedUrl:
+          type: string
+          format: uri
+        canonicalUrl:
+          type: string
+          format: uri
+        finalUrl:
+          type: string
+          format: uri
+        title:
+          type: string
+          nullable: true
+        description:
+          type: string
+          nullable: true
+        cleanedText:
+          type: string
+        detectedLanguage:
+          type: string
+          nullable: true
+        metadata:
+          type: object
+          additionalProperties:
+            type: string
+        applicationLinks:
+          type: array
+          items:
+            type: string
+            format: uri
+        pdfLinks:
+          type: array
+          items:
+            type: string
+            format: uri
+        contentSha256:
+          type: string
+          pattern: '^[0-9a-f]{64}$'
+        fetchedAt:
+          type: string
+          format: date-time
+        httpStatus:
+          type: integer
+        contentType:
+          type: string
+        bytesDownloaded:
+          type: integer
+          minimum: 0
+        duplicateDetected:
+          type: boolean
+          nullable: true
+        warnings:
+          type: array
+          items:
+            type: string
+    DocumentType:
+      type: string
+      enum:
+      - PDF
+      - DOCX
+    DocumentExtractionStatus:
+      type: string
+      enum:
+      - EXTRACTED
+      - PARTIAL
+      - OCR_REQUIRED
+      - EMPTY
+    DocumentKindHint:
+      type: string
+      enum:
+      - REGULATION
+      - PROGRAM_DESCRIPTION
+      - APPLICATION_FORM
+      - GUIDELINES
+      - UNKNOWN
+    DocumentPreviewRequest:
+      type: object
+      required:
+      - url
+      properties:
+        url:
+          type: string
+          format: uri
+          description: HTTPS URL of the official public PDF or DOCX document to preview (maximum 1000 characters, enforced server-side in UrlNormalizer; HTTP 422 if exceeded or non-HTTPS).
+        languageHint:
+          type: string
+          enum:
+          - fr
+          - en
+          - de
+          - es
+          nullable: true
+    DocumentTextSegment:
+      type: object
+      required:
+      - sourceLocation
+      - text
+      properties:
+        sourceLocation:
+          type: string
+        pageNumber:
+          type: integer
+          minimum: 1
+          nullable: true
+        sectionTitle:
+          type: string
+          nullable: true
+        text:
+          type: string
+    ExtractedDocumentTable:
+      type: object
+      required:
+      - tableIndex
+      - sourceLocation
+      - headers
+      - rows
+      properties:
+        tableIndex:
+          type: integer
+          minimum: 1
+        sourceLocation:
+          type: string
+        headers:
+          type: array
+          items:
+            type: string
+        rows:
+          type: array
+          items:
+            type: array
+            items:
+              type: string
+    DocumentExtractionMetadata:
+      type: object
+      required:
+      - parserName
+      - parserVersion
+      - rawWireBytes
+      - decompressedBytes
+      - extractionDurationMs
+      properties:
+        parserName:
+          type: string
+        parserVersion:
+          type: string
+        originalFileName:
+          type: string
+          nullable: true
+        rawWireBytes:
+          type: integer
+          minimum: 0
+        decompressedBytes:
+          type: integer
+          minimum: 0
+        extractionDurationMs:
+          type: integer
+          minimum: 0
+    DocumentPreviewResponse:
+      type: object
+      required:
+      - requestedUrl
+      - canonicalUrl
+      - finalUrl
+      - documentType
+      - mimeType
+      - fileSizeBytes
+      - documentKindHint
+      - extractionStatus
+      - requiresOcr
+      - requiresHumanReview
+      - extractedText
+      - cleanedText
+      - segments
+      - extractedTables
+      - applicationLinks
+      - pdfLinks
+      - binarySha256
+      - contentSha256
+      - fetchedAt
+      - httpStatus
+      - metadata
+      - warnings
+      properties:
+        requestedUrl:
+          type: string
+          format: uri
+        canonicalUrl:
+          type: string
+          format: uri
+        finalUrl:
+          type: string
+          format: uri
+        documentType:
+          $ref: '#/components/schemas/DocumentType'
+        mimeType:
+          type: string
+        fileSizeBytes:
+          type: integer
+          minimum: 0
+        pageCount:
+          type: integer
+          minimum: 0
+          nullable: true
+        detectedLanguage:
+          type: string
+          nullable: true
+        documentKindHint:
+          $ref: '#/components/schemas/DocumentKindHint'
+        extractionStatus:
+          $ref: '#/components/schemas/DocumentExtractionStatus'
+        requiresOcr:
+          type: boolean
+        requiresHumanReview:
+          type: boolean
+        extractedText:
+          type: string
+        cleanedText:
+          type: string
+        segments:
+          type: array
+          items:
+            $ref: '#/components/schemas/DocumentTextSegment'
+        extractedTables:
+          type: array
+          items:
+            $ref: '#/components/schemas/ExtractedDocumentTable'
+        applicationLinks:
+          type: array
+          items:
+            type: string
+            format: uri
+        pdfLinks:
+          type: array
+          items:
+            type: string
+            format: uri
+        binarySha256:
+          type: string
+          pattern: '^[0-9a-f]{64}$'
+        contentSha256:
+          type: string
+          pattern: '^[0-9a-f]{64}$'
+        fetchedAt:
+          type: string
+          format: date-time
+        httpStatus:
+          type: integer
+        metadata:
+          $ref: '#/components/schemas/DocumentExtractionMetadata'
+        warnings:
+          type: array
+          items:
+            type: string
+    IngestionSourcePolicy:
+      type: object
+      required:
+      - id
+      - officialSourceId
+      - normalizedHost
+      - collectionEnabled
+      - fetchStrategy
+      - respectRobotsTxt
+      - minRequestIntervalMs
+      properties:
+        id:
+          type: string
+        officialSourceId:
+          type: string
+        sourceName:
+          type: string
+          nullable: true
+        normalizedHost:
+          type: string
+        collectionEnabled:
+          type: boolean
+        allowedPathPrefixes:
+          type: array
+          items:
+            type: string
+        fetchStrategy:
+          $ref: '#/components/schemas/IngestionFetchStrategy'
+        respectRobotsTxt:
+          type: boolean
+        minRequestIntervalMs:
+          type: integer
+          minimum: 1000
+        scheduleCron:
+          type: string
+          nullable: true
+        updatedAt:
+          type: string
+          format: date-time
+          nullable: true
+    UpdateIngestionSourcePolicyRequest:
+      type: object
+      properties:
+        collectionEnabled:
+          type: boolean
+        allowedPathPrefixes:
+          type: array
+          items:
+            type: string
+        fetchStrategy:
+          $ref: '#/components/schemas/IngestionFetchStrategy'
+        respectRobotsTxt:
+          type: boolean
+        minRequestIntervalMs:
+          type: integer
+          minimum: 1000
+          maximum: 3600000
     ScholarshipSortBy:
       type: string
       enum:
@@ -6039,6 +8190,73 @@ components:
           type: array
           items:
             type: string
+    HypotheticalStudentProfile:
+      type: object
+      description: Hypothetical student attributes for deterministic eligibility simulation without mutating stored profiles. All fields are optional so incomplete profiles can be simulated.
+      properties:
+        firstName:
+          type: string
+          maxLength: 100
+          nullable: true
+        lastName:
+          type: string
+          maxLength: 100
+          nullable: true
+        nationality:
+          type: string
+          maxLength: 100
+          nullable: true
+        residenceCountry:
+          type: string
+          maxLength: 100
+          nullable: true
+        city:
+          type: string
+          maxLength: 120
+          nullable: true
+        birthYear:
+          type: integer
+          minimum: 1920
+          maximum: 2100
+          nullable: true
+        highestDiplomaObtained:
+          $ref: '#/components/schemas/AcademicLevel'
+        highestDiplomaName:
+          type: string
+          maxLength: 200
+          nullable: true
+        currentStudyLevel:
+          $ref: '#/components/schemas/AcademicLevel'
+        targetStudyLevel:
+          $ref: '#/components/schemas/AcademicLevel'
+        studyDomain:
+          $ref: '#/components/schemas/StudyDomain'
+        currentInstitution:
+          type: string
+          maxLength: 200
+          nullable: true
+        academicYear:
+          type: string
+          maxLength: 32
+          nullable: true
+        averageGrade:
+          type: number
+          format: float
+          nullable: true
+        gradingScale:
+          $ref: '#/components/schemas/GradingScale'
+        languages:
+          type: array
+          items:
+            $ref: '#/components/schemas/LanguageSkill'
+        preferredDestinationCountries:
+          type: array
+          items:
+            type: string
+        preferredFundingTypes:
+          type: array
+          items:
+            $ref: '#/components/schemas/FundingType'
     SimulateEligibilityRequest:
       type: object
       required:
@@ -6048,7 +8266,7 @@ components:
         scholarshipId:
           type: string
         studentProfile:
-          $ref: '#/components/schemas/UpdateStudentProfileRequest'
+          $ref: '#/components/schemas/HypotheticalStudentProfile'
     ChangeOrganizationPlanRequest:
       type: object
       required:
@@ -6079,6 +8297,11 @@ components:
       properties:
         verificationStatus:
           $ref: '#/components/schemas/OrganizationVerificationStatus'
+        reason:
+          type: string
+          maxLength: 500
+          nullable: true
+          description: Motif administratif optionnel tracé dans audit_logs (obligatoire ou recommandé lors d'une suspension ou d'un rejet).
     VerifyEmailRequest:
       type: object
       required:
@@ -6120,7 +8343,7 @@ components:
       type: object
       required:
       - targetRole
-      description: '`targetRole` doit correspondre à un espace accessible dans `availableWorkspaces`/`grantedRoles` (`STUDENT`, `ORGANIZATION`, `CURATOR`, `ADMIN`, sinon `403 Forbidden`). `organizationId` est obligatoire uniquement lorsque `targetRole` vaut `ORGANIZATION`, et doit être absent ou `null` lorsque `targetRole` vaut `STUDENT`, `CURATOR` ou `ADMIN` (sinon `400 BadRequest`).'
+      description: '`targetRole` doit correspondre à un espace accessible dans `availableWorkspaces`/`grantedRoles` (`USER`, `STUDENT`, `ORGANIZATION`, `CURATOR`, `ADMIN`, sinon `403 Forbidden`). `organizationId` est obligatoire uniquement lorsque `targetRole` vaut `ORGANIZATION`, et doit être absent ou `null` lorsque `targetRole` vaut `USER`, `STUDENT`, `CURATOR` ou `ADMIN` (sinon `400 BadRequest`).'
       properties:
         targetRole:
           $ref: '#/components/schemas/UserRole'
@@ -6535,6 +8758,7 @@ components:
       description: Rôle d'acteur enregistré sur les événements d'audit (SYSTEM est réservé à l'audit et jamais attribuable
         dans UserRole).
       enum:
+      - USER
       - STUDENT
       - ORGANIZATION
       - CURATOR

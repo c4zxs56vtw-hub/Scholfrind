@@ -6,3 +6,8 @@ coverage/
 *.log
 .env*
 !.env.example
+playwright-report/
+playwright-evidence/
+test-results/
+tests/e2e/.auth/
+*.storageState.json

@@ -9,9 +9,14 @@
     "preview": "vite preview",
     "clean": "rm -rf dist server.js",
     "lint": "tsc --noEmit",
-    "test": "tsx --test src/api/adapters/openapiAdapters.test.ts src/features/auth/authAndPartnerLogic.test.ts src/features/eligibility/eligibilityEngine.test.ts src/api/contractSync.test.ts src/api/authIntegration.test.ts src/features/auth/authRecovery.test.ts",
+    "test": "tsx --test src/api/adapters/openapiAdapters.test.ts src/features/auth/authAndPartnerLogic.test.ts src/features/eligibility/eligibilityEngine.test.ts src/api/contractSync.test.ts src/api/authIntegration.test.ts src/features/auth/authRecovery.test.ts src/api/sessionManagement.test.ts",
+    "test:e2e": "playwright test",
+    "test:e2e:mock": "playwright test --project=mock",
+    "test:e2e:responsive": "playwright test --project=responsive",
+    "test:e2e:real": "playwright test --project=real",
     "openapi:sync": "node scripts/sync-openapi.mjs",
-    "openapi:check": "node scripts/sync-openapi.mjs --check"
+    "openapi:types": "node scripts/generate-openapi-types.mjs",
+    "openapi:check": "node scripts/sync-openapi.mjs --check && node scripts/generate-openapi-types.mjs --check"
   },
   "dependencies": {
     "@google/genai": "^2.4.0",
@@ -27,6 +32,8 @@
     "vite": "^8.3.0"
   },
   "devDependencies": {
+    "@playwright/test": "^1.63.0",
+    "@types/express": "^4.17.21",
     "@types/node": "^22.14.0",
     "@types/react": "^19.3.0",
     "@types/react-dom": "^19.3.0",
@@ -34,7 +41,6 @@
     "esbuild": "^0.28.0",
     "tailwindcss": "^4.3.3",
     "tsx": "^4.21.0",
-    "typescript": "^7.0.2",
-    "@types/express": "^4.17.21"
+    "typescript": "^7.0.2"
   }
 }

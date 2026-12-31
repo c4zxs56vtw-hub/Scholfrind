@@ -28,6 +28,7 @@ import {
   FUNDING_TYPES,
   STUDY_DOMAINS,
 } from '../../data/mockData';
+import { UI_CONNECTED_CAPABILITIES } from '../../api/apiConfig';
 import { adminApiService } from '../../api/services/scholarfindServices';
 import {
   AcademicLevel,
@@ -392,6 +393,7 @@ export const AdminUsersPage: React.FC = () => {
                         }
                         className="px-2 py-1 bg-white border border-[#E6ECF5] rounded-xl text-xs"
                       >
+                        <option value="USER">USER</option>
                         <option value="STUDENT">STUDENT</option>
                         <option value="ORGANIZATION">ORGANIZATION</option>
                         <option value="CURATOR">CURATOR</option>
@@ -1113,6 +1115,7 @@ export const AdminOrganizationsPage: React.FC = () => {
  */
 export const AdminProgramsPage: React.FC = () => {
   const {
+    apiConfig,
     scholarships,
     adminDrafts = [],
     ingestionJobs = [],
@@ -1212,6 +1215,15 @@ export const AdminProgramsPage: React.FC = () => {
 
   const handleRunAiExtraction = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (
+      apiConfig.mode === 'real' &&
+      !UI_CONNECTED_CAPABILITIES.adminAiExtraction
+    ) {
+      setEditorialFeedback(
+        'Extraction IA Gemini non connectée dans le LOT 1 (prévue dans le LOT 4). Aucun appel externe n’a été effectué.'
+      );
+      return;
+    }
     setAiLoading(true);
     try {
       const result = await adminApiService.extractScholarshipWithGemini({
@@ -2063,6 +2075,10 @@ const ALL_AUDIT_ACTIONS: AuditActionType[] = [
   'ACCOUNT_STATUS',
   'EMAIL_VERIFIED',
   'PASSWORD_RESET',
+  'REFRESH_TOKEN_REUSE_DETECTED',
+  'AUTH_LOGOUT',
+  'WORKSPACE_SWITCHED',
+  'SESSION_REVOKED',
   'PARTNERSHIP_SUBMITTED',
   'PARTNERSHIP_REVIEW_STARTED',
   'PARTNERSHIP_MORE_INFO_REQUESTED',
@@ -2071,6 +2087,18 @@ const ALL_AUDIT_ACTIONS: AuditActionType[] = [
   'PARTNERSHIP_DOCUMENT_ACCESSED',
   'USER_ROLE_CHANGED',
   'ORG_MEMBERSHIP_CHANGED',
+  'SCHOLARSHIP_SUBMITTED_FOR_REVIEW',
+  'SCHOLARSHIP_PUBLISHED',
+  'SCHOLARSHIP_ARCHIVED',
+  'OFFICIAL_SOURCE_UPDATED',
+  'DUPLICATE_RESOLVED',
+  'AI_EXTRACTION_COMPLETED',
+  'AI_DRAFT_CREATED',
+  'INGESTION_PREVIEW_FETCHED',
+  'INGESTION_SOURCE_POLICY_UPDATED',
+  'INGESTION_JOB_STARTED',
+  'INGESTION_JOB_COMPLETED',
+  'INGESTION_JOB_FAILED',
 ];
 
 const ALL_AUDIT_TARGETS: AuditTargetType[] = [

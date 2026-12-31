@@ -993,7 +993,7 @@ export const StudentProfilePage: React.FC = () => {
       return;
     }
 
-    updateStudentProfile(currentStudent.id, {
+    const saved = updateStudentProfile(currentStudent.id, {
       firstName,
       lastName,
       nationality,
@@ -1017,8 +1017,10 @@ export const StudentProfilePage: React.FC = () => {
       preferredFundingTypes,
     });
 
-    // Retour immédiat à la page de consultation avec les nouvelles informations affichées
-    setSearchParams({});
+    if (saved) {
+      // Retour immédiat à la page de consultation avec les nouvelles informations affichées
+      setSearchParams({});
+    }
   };
 
   const updateLanguageCert = (index: number, certification: string) => {
@@ -1722,8 +1724,8 @@ export const StudentProfilePage: React.FC = () => {
             {hasOrganizationPermission && (
               <button
                 type="button"
-                onClick={() => {
-                  if (switchAuthorizedWorkspace('ORGANIZATION')) {
+                onClick={async () => {
+                  if (await switchAuthorizedWorkspace('ORGANIZATION')) {
                     navigate('/organisme/tableau-de-bord');
                   }
                 }}
@@ -2298,9 +2300,33 @@ export const StudentEligibilityPage: React.FC = () => {
   const navigate = useNavigate();
 
   const selectedId =
-    searchParams.get('scholarshipId') || scholarships[0]?.id || 'sch-1';
+    searchParams.get('scholarshipId') || scholarships[0]?.id || '';
   const selectedScholarship =
     scholarships.find((s) => s.id === selectedId) || scholarships[0];
+
+  if (!selectedScholarship) {
+    return (
+      <div className="space-y-6">
+        <PourMoiSubNav />
+        <div className="bg-white border border-[#E6ECF5] rounded-2xl p-6 sm:p-8 text-center space-y-3">
+          <h1 className="text-xl font-bold text-[#203454]">
+            Vérifier mon éligibilité
+          </h1>
+          <p className="text-sm text-[#69768C] max-w-lg mx-auto">
+            Aucune bourse n’est encore chargée depuis le backend dans le LOT 1. La consultation du catalogue réel et le moteur d’éligibilité serveur seront connectés dans le LOT 2.
+          </p>
+          <div className="pt-2">
+            <Button
+              variant="secondary"
+              onClick={() => navigate('/etudiant/tableau-de-bord')}
+            >
+              Retour au tableau de bord
+            </Button>
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   const report = evaluateForCurrentStudent(selectedScholarship);
 

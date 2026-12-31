@@ -1,12 +1,19 @@
+import {
+  OPENAPI_CONTRACT_OPERATIONS,
+  OpenApiContractOperationMeta,
+} from './openapi.generated';
+
 /**
- * Configuration du mode d'intégration API (FE-010B — SCHOLARFIND OpenAPI v1.2.0)
+ * Configuration du mode d'intégration API & Matrice des capacités backend
+ * (LOT 1 — OpenAPI v1.2.15, référence backend `12e821b` + `SecurityConfiguration.java`).
  *
  * RÈGLES STRICTES :
- * - Piloté prioritairement par `VITE_API_MODE` ('mock' | 'real') et `VITE_API_BASE_URL` (défaut '/api/v1').
- * - Le mode par défaut reste 'mock' afin de préserver les données de démonstration locales.
+ * - Piloté par `VITE_API_MODE` ('mock' | 'real') et `VITE_API_BASE_URL` (défaut '/api/v1').
+ * - Le mode par défaut reste 'mock' afin de préserver les démonstrations locales.
  * - SÉCURITÉ : aucun `accessToken` JWT n'est JAMAIS stocké dans `localStorage` ou `sessionStorage`.
- *   Le jeton d'accès réside exclusivement en mémoire dans `src/api/tokenStore.ts`.
- * - Aucun faux succès silencieux ni bascule silencieuse vers 'mock' en cas d'erreur réseau en mode 'real'.
+ * - Une opération simplement déclarée dans OpenAPI n'est JAMAIS considérée comme disponible :
+ *   seules les routes réellement implémentées dans les 13 contrôleurs Spring Boot et autorisées
+ *   par `SecurityConfiguration.java` ont `BACKEND_CAPABILITIES[key] === true`.
  */
 
 export type ApiIntegrationMode = 'mock' | 'real';
@@ -22,28 +29,224 @@ export interface ApiEnvLike {
 }
 
 /**
- * Capacités effectivement livrées côté backend Spring Boot (SF-010B — commit bbf02ef).
- * Les fonctionnalités non livrées (SF-010C, SF-010D, SF-015, SF-020) sont explicitement
- * désactivées en mode 'real' afin d'interdire tout appel réseau vers des endpoints default-deny.
+ * Capacités effectivement implémentées et exposées côté backend Spring Boot (`12e821b`).
+ * - `true`  : Contrôleur implémenté ET route ouverte dans `SecurityConfiguration.java` (77 opérations).
+ * - `false` : Route fermée par `.denyAll()` ou `throw notEnabled()` (58 opérations).
  */
 export const BACKEND_CAPABILITIES = {
-  // SF-010B — Actifs
-  authRegister: true,
-  authLogin: true,
-  authMe: true,
-  // SF-010C — Actifs (GATE D : SMTP/Mailpit + vérification email + reset mot de passe)
-  emailVerification: true,
-  passwordReset: true,
-  // SF-010D — Indisponibles (refresh / révocation serveur / changement d'espace serveur)
-  sessionRefresh: false,
-  serverLogout: false,
-  workspaceSwitch: false,
-  // SF-015 / SF-020 — Indisponibles (organismes, partenariats, profil académique complet)
-  partnershipRequests: false,
-  studentAcademicProfile: false,
+  // --- LOT 1 : Auth, Sessions & Identité générique USER (12 opérations ACTIVES & CONNECTÉES UI) ---
+  authRegister: true, // POST /auth/register/student (SF-010B)
+  authGenericRegister: true, // POST /auth/register (SF-016)
+  authLogin: true, // POST /auth/login (SF-010B)
+  authMe: true, // GET /auth/me (SF-010B)
+  emailVerification: true, // POST /auth/verify-email, /auth/resend-verification (SF-010C)
+  passwordReset: true, // POST /auth/password/forgot, /auth/password/reset (SF-010C)
+  sessionRefresh: true, // POST /auth/refresh (SF-010D)
+  serverLogout: true, // POST /auth/logout (SF-010D)
+  workspaceSwitch: true, // POST /auth/workspace/switch (SF-010D)
+  studentProfileActivation: true, // POST /students/me/profile/activate (SF-016)
+
+  // --- LOTS 2, 3, 4 : Implémentés côté backend (`12e821b`), branchement UI réservé aux Lots 2–4 (65 opérations) ---
+  studentAcademicProfile: true, // SF-020 : 10 opérations /students/me/{profile,privacy,preferences,academic-records*}
+  publicCatalog: true, // SF-031 : 3 opérations GET /scholarships*
+  eligibilityEngine: true, // SF-040 : 2 opérations /eligibility/{evaluate,simulate}
+  studentFavoritesAndRecommendations: true, // SF-070 : 4 opérations /students/me/{favorites*,recommendations}
+  organizationFoundation: true, // SF-015A : 4 opérations GET/PUT /organizations/me, GET /admin/organizations, PATCH /admin/organizations/{id}/verify
+  adminScholarshipDrafts: true, // SF-030 : 4 opérations CRUD /admin/scholarships*
+  adminScholarshipWorkflow: true, // SF-032 : 3 opérations /admin/scholarships/{id}/{submit-review,publish,archive}
+  curationWorkspace: true, // SF-032 : 9 opérations /curation/**
+  adminAiExtraction: true, // SF-050 : 3 opérations /admin/ai/**
+  adminIngestion: true, // SF-051A/B/C/D : 11 opérations /admin/ingestion/**
+  adminDiscovery: true, // SF-051E : 12 opérations /admin/discovery/**
+
+  // --- OPÉRATIONS TEMPORAIREMENT VERROUILLÉES (`denyAll()` / `notEnabled()` côté backend : 58 opérations) ---
+  publicPlans: false, // GET /public/plans (SF-110)
+  studentApplicationsAndInvitations: false, // /students/me/{dashboard,invitations*,applications*} (SF-090)
+  notificationsApi: false, // /notifications* (SF-100)
+  partnershipRequests: false, // /partnership-requests*, /admin/partnership-requests* (SF-080)
+  organizationMembersAndTeam: false, // /organizations/me/{members*,evaluators,leave} (SF-015B)
+  organizationPhase3: false, // /organizations/me/{scholarships*,campaigns*,talent-pool*,invitations*,applications*,subscription*} (SF-081/090/110)
+  adminGovernanceAndBilling: false, // /admin/{overview,users*,subscription-requests*,audit-logs} (SF-110/120)
 } as const;
 
 export type BackendCapabilityKey = keyof typeof BACKEND_CAPABILITIES;
+
+/**
+ * Capacités effectivement branchées aux composants visuels React à l'issue du LOT 1.
+ * Les Lots 2, 3 et 4 restent à `false` ici afin d'interdire tout faux succès local en mode `real`
+ * tant que leurs écrans respectifs ne consomment pas directement l'API réelle.
+ */
+export const UI_CONNECTED_CAPABILITIES: Readonly<Record<BackendCapabilityKey, boolean>> = {
+  authRegister: true,
+  authGenericRegister: true,
+  authLogin: true,
+  authMe: true,
+  emailVerification: true,
+  passwordReset: true,
+  sessionRefresh: true,
+  serverLogout: true,
+  workspaceSwitch: true,
+  studentProfileActivation: true,
+
+  studentAcademicProfile: false,
+  publicCatalog: false,
+  eligibilityEngine: false,
+  studentFavoritesAndRecommendations: false,
+  organizationFoundation: false,
+  adminScholarshipDrafts: false,
+  adminScholarshipWorkflow: false,
+  curationWorkspace: false,
+  adminAiExtraction: false,
+  adminIngestion: false,
+  adminDiscovery: false,
+
+  publicPlans: false,
+  studentApplicationsAndInvitations: false,
+  notificationsApi: false,
+  partnershipRequests: false,
+  organizationMembersAndTeam: false,
+  organizationPhase3: false,
+  adminGovernanceAndBilling: false,
+} as const;
+
+export interface ContractualOperationStatus extends OpenApiContractOperationMeta {
+  capability: BackendCapabilityKey;
+  /** 1. Opération contractuellement déclarée dans scholarfind-api.yaml */
+  declaredInContract: true;
+  /** 2. Opération réellement implémentée et ouverte côté backend Spring Boot */
+  implementedOnBackend: boolean;
+  /** 3. Opération réellement connectée à l'interface utilisateur React (LOT 1) */
+  connectedToUi: boolean;
+  /** 4. Opération temporairement verrouillée (non disponible côté backend ou en attente de lot UI) */
+  temporarilyLocked: boolean;
+}
+
+/**
+ * Résout la capacité gouvernant chacune des 135 opérations du contrat OpenAPI v1.2.15.
+ */
+export function resolveCapabilityForOperation(
+  method: string,
+  path: string
+): BackendCapabilityKey {
+  const m = method.toUpperCase();
+
+  // 1. Authentification (/auth/*)
+  if (path === '/auth/register' && m === 'POST') return 'authGenericRegister';
+  if (path === '/auth/register/student' && m === 'POST') return 'authRegister';
+  if (path === '/auth/login' && m === 'POST') return 'authLogin';
+  if (path === '/auth/me' && m === 'GET') return 'authMe';
+  if (path === '/auth/verify-email' || path === '/auth/resend-verification') {
+    return 'emailVerification';
+  }
+  if (path === '/auth/password/forgot' || path === '/auth/password/reset') {
+    return 'passwordReset';
+  }
+  if (path === '/auth/refresh') return 'sessionRefresh';
+  if (path === '/auth/logout') return 'serverLogout';
+  if (path === '/auth/workspace/switch') return 'workspaceSwitch';
+
+  // 2. Activation volontaire du profil étudiant (SF-016)
+  if (path === '/students/me/profile/activate' && m === 'POST') {
+    return 'studentProfileActivation';
+  }
+
+  // 3. Profil académique étudiant, confidentialité, préférences & diplômes (SF-020)
+  if (
+    path === '/students/me/profile' ||
+    path === '/students/me/profile/completion' ||
+    path === '/students/me/privacy' ||
+    path === '/students/me/preferences' ||
+    path.startsWith('/students/me/academic-records')
+  ) {
+    return 'studentAcademicProfile';
+  }
+
+  // 4. Favoris & recommandations étudiant (SF-070)
+  if (
+    path.startsWith('/students/me/favorites') ||
+    path === '/students/me/recommendations'
+  ) {
+    return 'studentFavoritesAndRecommendations';
+  }
+
+  // 5. Autres routes étudiant fermées (SF-090)
+  if (path.startsWith('/students/me/')) {
+    return 'studentApplicationsAndInvitations';
+  }
+
+  // 6. Catalogue public & plans publics
+  if (path.startsWith('/scholarships')) return 'publicCatalog';
+  if (path === '/public/plans') return 'publicPlans';
+
+  // 7. Moteur d'éligibilité (SF-040)
+  if (path.startsWith('/eligibility/')) return 'eligibilityEngine';
+
+  // 8. Notifications (SF-100)
+  if (path.startsWith('/notifications')) return 'notificationsApi';
+
+  // 9. Demandes de partenariat (SF-080)
+  if (
+    path.startsWith('/partnership-requests') ||
+    path.startsWith('/admin/partnership-requests')
+  ) {
+    return 'partnershipRequests';
+  }
+
+  // 10. Organismes (SF-015A vs SF-015B vs Phase 3)
+  if (path === '/organizations/me') return 'organizationFoundation';
+  if (
+    path === '/admin/organizations' ||
+    /^\/admin\/organizations\/[^/]+\/verify$/.test(path)
+  ) {
+    return 'organizationFoundation';
+  }
+  if (
+    path.startsWith('/organizations/me/members') ||
+    path === '/organizations/me/evaluators' ||
+    path === '/organizations/me/leave'
+  ) {
+    return 'organizationMembersAndTeam';
+  }
+  if (path.startsWith('/organizations/')) return 'organizationPhase3';
+
+  // 11. Brouillons & workflow bourses Admin (SF-030 & SF-032)
+  if (
+    /^\/admin\/scholarships\/[^/]+\/(submit-review|publish|archive)$/.test(path)
+  ) {
+    return 'adminScholarshipWorkflow';
+  }
+  if (path.startsWith('/admin/scholarships')) return 'adminScholarshipDrafts';
+
+  // 12. Curation (SF-032)
+  if (path.startsWith('/curation/')) return 'curationWorkspace';
+
+  // 13. Extraction IA, Ingestion & Découverte (SF-050, SF-051A-E)
+  if (path.startsWith('/admin/ai/')) return 'adminAiExtraction';
+  if (path.startsWith('/admin/ingestion/')) return 'adminIngestion';
+  if (path.startsWith('/admin/discovery/')) return 'adminDiscovery';
+
+  // 14. Gouvernance & facturation Admin restantes
+  return 'adminGovernanceAndBilling';
+}
+
+/**
+ * Registre exhaustif des 135 opérations contractuelles et de leurs 4 états explicites.
+ */
+export function getContractOperationsRegistry(): ContractualOperationStatus[] {
+  return OPENAPI_CONTRACT_OPERATIONS.map((op) => {
+    const capability = resolveCapabilityForOperation(op.method, op.path);
+    const implementedOnBackend = BACKEND_CAPABILITIES[capability];
+    const connectedToUi = UI_CONNECTED_CAPABILITIES[capability];
+    return {
+      ...op,
+      capability,
+      declaredInContract: true,
+      implementedOnBackend,
+      connectedToUi,
+      temporarilyLocked: !implementedOnBackend,
+    };
+  });
+}
 
 const API_CONFIG_STORAGE_KEY = 'scholarfind_api_runtime_config_v1';
 
@@ -55,10 +258,6 @@ export function resolveApiConfigFromEnv(env: ApiEnvLike): ApiRuntimeConfig {
   return { mode, baseUrl };
 }
 
-/**
- * Lecture directe des propriétés `import.meta.env.VITE_*` pour garantir
- * le remplacement statique par Vite en dev et en build production.
- */
 function readViteImportMetaEnv(): ApiEnvLike {
   const viteApiMode =
     typeof import.meta !== 'undefined' && import.meta.env
@@ -91,15 +290,9 @@ function sanitizeStoredConfig(
         ? parsed.forEnvMode
         : undefined;
 
-    // Nettoyage défensif : supprimer immédiatement un éventuel ancien `accessToken` hérité
     const hadLegacyToken = 'accessToken' in parsed;
 
-    // Si l'environnement courant impose explicitement `VITE_API_MODE=real` et qu'une ancienne
-    // préférence locale venait d'un autre mode d'environnement (ex: mock), l'environnement gagne.
-    if (
-      envResolved.mode === 'real' &&
-      storedForEnvMode !== 'real'
-    ) {
+    if (envResolved.mode === 'real' && storedForEnvMode !== 'real') {
       if (hadLegacyToken && typeof window !== 'undefined' && window.localStorage) {
         window.localStorage.removeItem(API_CONFIG_STORAGE_KEY);
       }

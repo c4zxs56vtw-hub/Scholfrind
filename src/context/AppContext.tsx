@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useEffect, useMemo, useState } from 'react';
+import React, { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AcademicLevel,
   AcademicRecord,
@@ -48,6 +48,7 @@ import { evaluateScholarshipEligibility, normalizeGradeTo20 } from '../features/
 import {
   ApiIntegrationMode,
   ApiRuntimeConfig,
+  BACKEND_CAPABILITIES,
   getApiRuntimeConfig,
   resetToMockMode,
   saveApiRuntimeConfig,
@@ -61,14 +62,27 @@ import {
 } from '../api/adapters/openapiAdapters';
 import { formatApiErrorForUser } from '../api/errorMessages';
 import { registerUnauthorizedHandler } from '../api/httpClient';
-import { authApiService } from '../api/services/scholarfindServices';
-import { clearAccessToken, setAccessToken } from '../api/tokenStore';
+import {
+  createSessionCoordinator,
+  SessionCoordinator,
+} from '../api/sessionManager';
+import {
+  authApiService,
+  studentApiService,
+} from '../api/services/scholarfindServices';
+import {
+  clearAccessToken,
+  readXsrfTokenFromCookie,
+  setAccessToken,
+} from '../api/tokenStore';
 import {
   adaptPartnerUiTypeToOpenApi,
   canSubmitPartnerOrganizationRequest,
   deriveLegacyUserAccountFields,
+  enforceGenericAccountRegistrationRole,
   enforcePublicRegistrationRole,
   getPartnerRequestStatusLabel,
+  getWorkspaceDisplayLabel,
   validateWorkspaceSwitch,
 } from '../features/auth/authAndPartnerLogic';
 
@@ -249,6 +263,7 @@ interface PersistedState {
 
 interface AppContextValue extends PersistedState {
   isAuthenticated: boolean;
+  isRestoringSession: boolean;
   currentUser: UserAccount;
   currentStudent: StudentProfile;
   currentOrganization: OrganizationProfile;
@@ -256,10 +271,10 @@ interface AppContextValue extends PersistedState {
   showToast: (msg: string) => void;
   switchDemoUser: (userId: string) => void;
   switchDemoRole: (role: UserRole) => void;
-  logoutUser: () => void;
+  logoutUser: () => Promise<void>;
   resetDemoData: () => void;
 
-  // Configuration d'intégration API (OpenAPI 1.2.0 : 'mock' par défaut vs 'real')
+  // Configuration d'intégration API (OpenAPI 1.2.15 : 'mock' par défaut vs 'real')
   apiConfig: ApiRuntimeConfig;
   setApiMode: (mode: ApiIntegrationMode, baseUrl?: string) => void;
   fallbackToMockMode: () => void;
@@ -272,7 +287,7 @@ interface AppContextValue extends PersistedState {
     error?: string;
   }>;
 
-  // Authentification professionnelle, Inscription publique unique (STUDENT) & Basculement d'espace
+  // Authentification professionnelle, Double parcours d'inscription (STUDENT / USER) & Basculement d'espace
   authenticateUser: (
     email: string,
     password: string,
@@ -303,12 +318,36 @@ interface AppContextValue extends PersistedState {
     retryAfterSeconds?: number;
     status?: number;
   }>;
+  registerGenericUserAccount: (payload: {
+    firstName: string;
+    lastName: string;
+    email: string;
+    password: string;
+    termsAccepted: boolean;
+    privacyNoticeAcknowledged: boolean;
+  }) => Promise<{
+    success: boolean;
+    user?: UserAccount;
+    requiresEmailVerification: boolean;
+    error?: string;
+    fieldErrors?: Record<string, string>;
+    retryAfterSeconds?: number;
+    status?: number;
+  }>;
+  activateVoluntaryStudentProfile: () => Promise<{
+    success: boolean;
+    newlyActivated?: boolean;
+    studentProfileId?: string;
+    user?: UserAccount;
+    error?: string;
+    status?: number;
+  }>;
   verifyCurrentStudentEmail: () => void;
   clearAuthAfterPasswordReset: () => void;
   switchAuthorizedWorkspace: (
     targetRole: UserRole,
     organizationId?: string
-  ) => boolean;
+  ) => Promise<boolean>;
 
   // Demande de création d'un compte organisme partenaire (Espace Étudiant & Admin)
   partnerRequests: PartnerOrganizationRequest[];
@@ -339,7 +378,7 @@ interface AppContextValue extends PersistedState {
   // Inscription conforme OpenAPI 1.2 (profil étudiant autorisé même si parcours académique incomplet)
 
   // Services Étudiant
-  updateStudentProfile: (studentId: string, patch: Partial<StudentProfile>) => void;
+  updateStudentProfile: (studentId: string, patch: Partial<StudentProfile>) => boolean;
   addStudentAcademicRecord: (record: Omit<AcademicRecord, 'id' | 'normalizedGradeOut20'>) => void;
   removeStudentAcademicRecord: (recordId: string) => void;
   toggleSavedScholarship: (scholarshipId: string) => void;
@@ -534,9 +573,17 @@ const getInitialState = (): PersistedState => {
               : s
           )
         );
+        const parsedUsers = parsed.users as UserAccount[];
+        const existingUserIds = new Set(parsedUsers.map((u) => u.id));
+        const missingDemoUsers = INITIAL_USER_ACCOUNTS.filter(
+          (u) => !existingUserIds.has(u.id)
+        );
         return {
           ...parsed,
-          users: enrichUsersWithPermissions(parsed.users as UserAccount[]),
+          users: enrichUsersWithPermissions([
+            ...missingDemoUsers,
+            ...parsedUsers,
+          ]),
           students: enrichStudentsWithCompletion(parsed.students as StudentProfile[]),
           scholarships: sanitizedScholarships,
           isAuthenticated: parsed.isAuthenticated !== undefined ? parsed.isAuthenticated : true,
@@ -574,6 +621,107 @@ const getInitialState = (): PersistedState => {
 };
 
 const AppContext = createContext<AppContextValue | undefined>(undefined);
+
+const EMPTY_REAL_UNAUTHENTICATED_USER: UserAccount = {
+  id: '',
+  email: '',
+  fullName: '',
+  role: 'USER',
+  activeWorkspace: 'USER',
+  grantedRoles: [],
+  availableWorkspaces: [],
+  studentProfileId: null,
+  organizationMemberships: [],
+  activeOrganizationId: null,
+  emailVerified: false,
+  emailVerifiedAt: null,
+  active: false,
+  createdAt: '',
+  lastLoginAt: '',
+  linkedEntityId: '',
+};
+
+const EMPTY_REAL_STUDENT_PROFILE: StudentProfile = {
+  id: '',
+  userId: '',
+  firstName: '',
+  lastName: '',
+  email: '',
+  isMinor: false,
+  nationality: '',
+  residenceCountry: '',
+  city: '',
+  highestDiplomaObtained: '',
+  highestDiplomaName: '',
+  currentStudyLevel: '',
+  targetStudyLevel: '',
+  studyDomain: '',
+  currentInstitution: '',
+  academicYear: '',
+  averageGrade: null,
+  gradingScale: 'SUR_20',
+  normalizedGradeOut20: null,
+  languages: [],
+  preferredDestinationCountries: [],
+  preferredFundingTypes: [],
+  institutionalVisibilityEnabled: false,
+  allowAcademicScoreSharing: false,
+  savedScholarshipIds: [],
+  updatedAt: '',
+  academicRecords: [],
+};
+
+function buildRealOrganizationProfileFromAccount(
+  account: UserAccount | null
+): OrganizationProfile {
+  const activeMembership =
+    account?.activeOrganizationId
+      ? account.organizationMemberships?.find(
+          (m) => m.organizationId === account.activeOrganizationId
+        )
+      : account?.organizationMemberships?.find((m) => m.status === 'ACTIVE');
+
+  if (!activeMembership) {
+    return {
+      id: '',
+      userId: account?.id || '',
+      officialName: '',
+      type: 'Fondation',
+      country: '',
+      address: '',
+      website: '',
+      contactEmail: '',
+      contactPersonName: '',
+      contactPersonRole: '',
+      description: '',
+      registrationNumber: '',
+      isVerified: false,
+      verificationStatus: 'PENDING',
+      activePlan: 'ORG_DISCOVERY',
+      evaluators: [],
+    };
+  }
+
+  return {
+    id: activeMembership.organizationId,
+    userId: account?.id || '',
+    officialName: activeMembership.organizationName,
+    type: 'Fondation',
+    country: '',
+    address: '',
+    website: '',
+    contactEmail: account?.email || '',
+    contactPersonName: account?.fullName || '',
+    contactPersonRole: activeMembership.roleTitle || activeMembership.memberRole,
+    description: '',
+    registrationNumber: '',
+    isVerified: activeMembership.status === 'ACTIVE',
+    verificationStatus:
+      activeMembership.status === 'ACTIVE' ? 'VERIFIED' : 'PENDING',
+    activePlan: 'ORG_DISCOVERY',
+    evaluators: [],
+  };
+}
 
 function buildRealStudentProfileFromAccount(account: UserAccount): StudentProfile {
   const parts = account.fullName.trim().split(/\s+/).filter(Boolean);
@@ -619,6 +767,15 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   // État d'authentification réel (strictement en mémoire, jamais persisté dans localStorage)
   const [realAccount, setRealAccount] = useState<UserAccount | null>(null);
   const [authSessionNotice, setAuthSessionNotice] = useState<string | null>(null);
+  const [isRestoringSession, setIsRestoringSession] = useState<boolean>(() => {
+    const cfg = getApiRuntimeConfig();
+    return Boolean(
+      cfg.mode === 'real' &&
+        BACKEND_CAPABILITIES.sessionRefresh &&
+        readXsrfTokenFromCookie()
+    );
+  });
+  const sessionCoordinatorRef = useRef<SessionCoordinator | null>(null);
 
   useEffect(() => {
     try {
@@ -636,8 +793,38 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   useEffect(() => {
-    if (apiConfig.mode !== 'real') return;
-    return registerUnauthorizedHandler(() => {
+    if (apiConfig.mode !== 'real') {
+      setIsRestoringSession(false);
+      return;
+    }
+
+    let cancelled = false;
+    const coordinator = createSessionCoordinator({
+      onSessionRestored: (user) => {
+        if (cancelled) return;
+        setRealAccount(user);
+        setAuthSessionNotice(null);
+      },
+      onSessionCleared: (reason) => {
+        if (cancelled) return;
+        setRealAccount(null);
+        const notice =
+          reason === 'USER_LOGOUT'
+            ? 'Votre session a été fermée sur un autre onglet.'
+            : 'Votre session a expiré ou a été révoquée côté serveur. Veuillez vous reconnecter.';
+        setAuthSessionNotice(notice);
+        showToast(notice);
+      },
+      onWorkspaceSwitched: (user) => {
+        if (cancelled) return;
+        setRealAccount(user);
+      },
+    });
+    sessionCoordinatorRef.current = coordinator;
+
+    const uninstallInterceptor = coordinator.installHttpInterceptor();
+    const unregisterUnauthorized = registerUnauthorizedHandler(() => {
+      if (cancelled) return;
       clearAccessToken();
       setRealAccount(null);
       const notice =
@@ -645,6 +832,41 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       setAuthSessionNotice(notice);
       showToast(notice);
     });
+
+    if (BACKEND_CAPABILITIES.sessionRefresh && readXsrfTokenFromCookie()) {
+      setIsRestoringSession(true);
+      coordinator
+        .bootstrapSession()
+        .then((res) => {
+          if (cancelled) return;
+          if (res.status === 'AUTHENTICATED' && res.user) {
+            setRealAccount(res.user);
+            setAuthSessionNotice(null);
+          } else {
+            setRealAccount(null);
+          }
+        })
+        .catch(() => {
+          if (!cancelled) {
+            setRealAccount(null);
+          }
+        })
+        .finally(() => {
+          if (!cancelled) {
+            setIsRestoringSession(false);
+          }
+        });
+    } else {
+      setIsRestoringSession(false);
+    }
+
+    return () => {
+      cancelled = true;
+      uninstallInterceptor();
+      unregisterUnauthorized();
+      coordinator.dispose();
+      sessionCoordinatorRef.current = null;
+    };
   }, [apiConfig.mode]);
 
   const clearAuthSessionNotice = () => {
@@ -655,6 +877,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     clearAccessToken();
     setRealAccount(null);
     setAuthSessionNotice(null);
+    setIsRestoringSession(false);
     const updated = saveApiRuntimeConfig({
       mode,
       baseUrl: baseUrl ?? apiConfig.baseUrl,
@@ -671,6 +894,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     clearAccessToken();
     setRealAccount(null);
     setAuthSessionNotice(null);
+    setIsRestoringSession(false);
     const updated = resetToMockMode();
     setApiConfigState(updated);
     showToast('Retour au mode Démonstration (Mock) effectué.');
@@ -680,15 +904,17 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     apiConfig.mode === 'real' ? Boolean(realAccount) : state.isAuthenticated ?? true;
 
   const currentUser = useMemo(() => {
-    if (apiConfig.mode === 'real' && realAccount) {
-      return realAccount;
+    if (apiConfig.mode === 'real') {
+      return realAccount || EMPTY_REAL_UNAUTHENTICATED_USER;
     }
     return state.users.find((u) => u.id === state.currentUserId) || state.users[0];
   }, [apiConfig.mode, realAccount, state.users, state.currentUserId]);
 
   const currentStudent = useMemo(() => {
-    if (apiConfig.mode === 'real' && realAccount) {
-      return buildRealStudentProfileFromAccount(realAccount);
+    if (apiConfig.mode === 'real') {
+      return realAccount?.studentProfileId
+        ? buildRealStudentProfileFromAccount(realAccount)
+        : EMPTY_REAL_STUDENT_PROFILE;
     }
     return (
       state.students.find(
@@ -701,17 +927,31 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     );
   }, [apiConfig.mode, realAccount, state.students, currentUser]);
 
-  const currentOrganization = useMemo(
-    () =>
+  const currentOrganization = useMemo(() => {
+    if (apiConfig.mode === 'real') {
+      return buildRealOrganizationProfileFromAccount(realAccount);
+    }
+    return (
       state.organizations.find(
         (o) =>
           o.id === currentUser.activeOrganizationId ||
           o.id === currentUser.linkedOrganizationId ||
           o.id === currentUser.linkedEntityId ||
           o.userId === currentUser.id
-      ) || state.organizations[0],
-    [state.organizations, currentUser]
-  );
+      ) || state.organizations[0]
+    );
+  }, [apiConfig.mode, realAccount, state.organizations, currentUser]);
+
+  const guardRealModeUnconnectedMutation = (
+    featureLabel: string,
+    lotLabel = 'les lots suivants (Lots 2–4)'
+  ): boolean => {
+    if (apiConfig.mode !== 'real') return false;
+    showToast(
+      `Fonctionnalité non connectée au backend dans le LOT 1 : « ${featureLabel} » sera activée dans ${lotLabel}. Aucune donnée n’a été enregistrée.`
+    );
+    return true;
+  };
 
   const appendAuditLog = (
     prev: PersistedState,
@@ -770,15 +1010,21 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
   };
 
-  const logoutUser = () => {
+  const logoutUser = async (): Promise<void> => {
     if (apiConfig.mode === 'real') {
-      // FE-010B : déconnexion locale explicite (aucun appel POST /auth/logout avant SF-010D)
-      clearAccessToken();
+      try {
+        if (sessionCoordinatorRef.current) {
+          await sessionCoordinatorRef.current.logoutSession();
+        } else {
+          await authApiService.logoutUser();
+          clearAccessToken();
+        }
+      } catch {
+        clearAccessToken();
+      }
       setRealAccount(null);
-      const localLogoutMsg =
-        'Déconnexion locale effectuée sur cet onglet (la révocation serveur de la session sera activée avec SF-010D).';
-      setAuthSessionNotice(localLogoutMsg);
-      showToast(localLogoutMsg);
+      setAuthSessionNotice('Vous avez été déconnecté en toute sécurité.');
+      showToast('Déconnexion effectuée avec succès.');
       return;
     }
     setState((prev) => ({ ...prev, isAuthenticated: false }));
@@ -1095,10 +1341,286 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     };
   };
 
+  /**
+   * Inscription compte générique représentant d'organisme (POST /auth/register - OpenAPI v1.2.15 / SF-016) :
+   * - Attribue EXCLUSIVEMENT le rôle USER (`studentProfileId: null`).
+   * - N'attribue JAMAIS le rôle ORGANIZATION directement.
+   * - N'exige ni ne crée aucune donnée académique.
+   */
+  const registerGenericUserAccount: AppContextValue['registerGenericUserAccount'] = async (
+    payload
+  ) => {
+    const cleanEmail = payload.email.trim().toLowerCase();
+    if (!payload.firstName.trim() || !payload.lastName.trim() || !cleanEmail) {
+      return {
+        success: false,
+        requiresEmailVerification: false,
+        error: 'Veuillez remplir votre nom, prénom et adresse email.',
+      };
+    }
+
+    if (payload.termsAccepted !== true || payload.privacyNoticeAcknowledged !== true) {
+      return {
+        success: false,
+        requiresEmailVerification: false,
+        error:
+          'Vous devez accepter les conditions d’utilisation et reconnaître la notice de confidentialité.',
+      };
+    }
+
+    if (apiConfig.mode === 'real') {
+      try {
+        const authRes = await authApiService.registerGenericAccount({
+          firstName: payload.firstName,
+          lastName: payload.lastName,
+          email: cleanEmail,
+          password: payload.password,
+          termsAccepted: true,
+          privacyNoticeAcknowledged: true,
+        });
+        if (!authRes?.accessToken) {
+          clearAccessToken();
+          return {
+            success: false,
+            requiresEmailVerification: false,
+            error: 'Réponse d’inscription incomplète reçue du serveur.',
+          };
+        }
+        setAccessToken(authRes.accessToken, authRes.expiresIn);
+        const meDto = await authApiService.getCurrentUser();
+        const authoritativeUser = adaptApiUserAccountToUi(meDto || authRes.user);
+        setRealAccount(authoritativeUser);
+        setAuthSessionNotice(null);
+        showToast(
+          `Compte personnel créé avec succès (USER). Bienvenue, ${authoritativeUser.fullName}.`
+        );
+        return {
+          success: true,
+          user: authoritativeUser,
+          requiresEmailVerification: !authoritativeUser.emailVerified,
+        };
+      } catch (err) {
+        clearAccessToken();
+        setRealAccount(null);
+        const formatted = formatApiErrorForUser(err);
+        return {
+          success: false,
+          requiresEmailVerification: false,
+          error: formatted.message,
+          fieldErrors: formatted.fieldErrors,
+          retryAfterSeconds: formatted.retryAfterSeconds,
+          status: formatted.status,
+        };
+      }
+    }
+
+    const emailAlreadyExists = state.users.some(
+      (u) => u.email.trim().toLowerCase() === cleanEmail
+    );
+    if (emailAlreadyExists) {
+      return {
+        success: false,
+        requiresEmailVerification: false,
+        error:
+          'Un compte existe déjà avec cette adresse email. Connectez-vous ou réinitialisez votre mot de passe.',
+      };
+    }
+
+    const assignedRole = enforceGenericAccountRegistrationRole(); // Toujours 'USER'
+    const nowIso = new Date().toISOString();
+    const newUserId = `usr-user-${Date.now()}`;
+
+    const newUser: UserAccount = {
+      id: newUserId,
+      email: cleanEmail,
+      fullName: `${payload.firstName.trim()} ${payload.lastName.trim()}`,
+      role: assignedRole,
+      activeWorkspace: assignedRole,
+      grantedRoles: [assignedRole],
+      availableWorkspaces: [assignedRole],
+      studentProfileId: null,
+      organizationMemberships: [],
+      activeOrganizationId: null,
+      active: true,
+      createdAt: nowIso,
+      lastLoginAt: nowIso,
+      linkedEntityId: '',
+      emailVerified: false,
+      emailVerifiedAt: null,
+    };
+
+    setState((prev) => ({
+      ...prev,
+      currentUserId: newUserId,
+      isAuthenticated: true,
+      users: [newUser, ...prev.users],
+    }));
+
+    return {
+      success: true,
+      user: newUser,
+      requiresEmailVerification: true,
+    };
+  };
+
+  /**
+   * Activation volontaire du profil étudiant (POST /api/v1/students/me/profile/activate — SF-016) :
+   * - Exige emailVerified === true.
+   * - Exige activeWorkspace ∈ { USER, STUDENT }.
+   * - Conserve tous les rôles existants et N'effectue JAMAIS de bascule automatique d'espace.
+   */
+  const activateVoluntaryStudentProfile: AppContextValue['activateVoluntaryStudentProfile'] = async () => {
+    if (!currentUser.emailVerified) {
+      return {
+        success: false,
+        error:
+          'Veuillez d’abord vérifier votre adresse email avant d’activer votre profil étudiant.',
+      };
+    }
+
+    const currentWorkspace = currentUser.activeWorkspace || currentUser.role;
+    if (currentWorkspace !== 'USER' && currentWorkspace !== 'STUDENT') {
+      return {
+        success: false,
+        error:
+          'L’activation du profil étudiant doit être effectuée depuis votre espace Mon compte (USER).',
+      };
+    }
+
+    if (apiConfig.mode === 'real') {
+      try {
+        const res = await studentApiService.activateStudentProfile();
+        if (!res?.user) {
+          return {
+            success: false,
+            error: 'Réponse incomplète reçue lors de l’activation du profil étudiant.',
+          };
+        }
+        const updatedUser = adaptApiUserAccountToUi(res.user);
+        setRealAccount(updatedUser);
+        showToast(
+          res.newlyActivated
+            ? 'Votre profil étudiant a été activé. Vous pouvez maintenant accéder à votre espace étudiant.'
+            : 'Votre profil étudiant était déjà actif.'
+        );
+        return {
+          success: true,
+          newlyActivated: res.newlyActivated,
+          studentProfileId: res.studentProfileId,
+          user: updatedUser,
+        };
+      } catch (err) {
+        const formatted = formatApiErrorForUser(err);
+        return {
+          success: false,
+          error: formatted.message,
+          status: formatted.status,
+        };
+      }
+    }
+
+    if (
+      currentUser.studentProfileId &&
+      currentUser.grantedRoles?.includes('STUDENT')
+    ) {
+      return {
+        success: true,
+        newlyActivated: false,
+        studentProfileId: currentUser.studentProfileId,
+        user: currentUser,
+      };
+    }
+
+    const nowIso = new Date().toISOString();
+    const newStuId = currentUser.studentProfileId || `stu-${Date.now()}`;
+    const nameParts = currentUser.fullName.trim().split(/\s+/).filter(Boolean);
+    const emptyStudent: StudentProfile = {
+      id: newStuId,
+      userId: currentUser.id,
+      firstName: nameParts[0] || currentUser.fullName,
+      lastName: nameParts.slice(1).join(' '),
+      email: currentUser.email,
+      isMinor: false,
+      nationality: '',
+      residenceCountry: '',
+      city: '',
+      highestDiplomaObtained: '',
+      highestDiplomaName: '',
+      currentStudyLevel: '',
+      targetStudyLevel: '',
+      studyDomain: '',
+      currentInstitution: '',
+      academicYear: '',
+      averageGrade: null,
+      gradingScale: 'SUR_20',
+      normalizedGradeOut20: null,
+      languages: [],
+      preferredDestinationCountries: [],
+      preferredFundingTypes: [],
+      institutionalVisibilityEnabled: false,
+      allowAcademicScoreSharing: false,
+      savedScholarshipIds: [],
+      updatedAt: nowIso.slice(0, 10),
+      academicRecords: [],
+    };
+    emptyStudent.profileCompletion = computeStudentProfileCompletion(emptyStudent);
+
+    const updatedRoles: UserRole[] = Array.from(
+      new Set([...(currentUser.grantedRoles || [currentUser.role]), 'USER', 'STUDENT'])
+    );
+    const updatedWorkspaces: UserRole[] = Array.from(
+      new Set([
+        ...(currentUser.availableWorkspaces || currentUser.grantedRoles || [currentUser.role]),
+        'USER',
+        'STUDENT',
+      ])
+    );
+
+    const updatedUser: UserAccount = deriveLegacyUserAccountFields({
+      ...currentUser,
+      grantedRoles: updatedRoles,
+      availableWorkspaces: updatedWorkspaces,
+      activeWorkspace: currentUser.activeWorkspace || currentUser.role, // Zéro bascule automatique
+      studentProfileId: newStuId,
+      linkedStudentId: newStuId,
+    });
+
+    setState((prev) => {
+      const students = prev.students.some((s) => s.id === newStuId)
+        ? prev.students
+        : [emptyStudent, ...prev.students];
+      const users = prev.users.map((u) => (u.id === currentUser.id ? updatedUser : u));
+      const auditLogs = appendAuditLog(
+        prev,
+        'ACCOUNT_STATUS',
+        `Compte ${currentUser.fullName} (${currentUser.email})`,
+        'Activation volontaire du profil étudiant depuis l’espace Mon compte (USER). Aucun changement automatique d’espace actif.',
+        {
+          targetType: 'USER',
+          targetId: newStuId,
+          previousState: 'NO_STUDENT_PROFILE',
+          newState: 'STUDENT_PROFILE_ACTIVE',
+          reason: 'Activation volontaire opt-in par l’utilisateur.',
+        }
+      );
+      return { ...prev, users, students, auditLogs };
+    });
+
+    showToast(
+      'Votre profil étudiant a été activé (mode démonstration). Vous restez dans Mon compte tant que vous ne basculez pas.'
+    );
+    return {
+      success: true,
+      newlyActivated: true,
+      studentProfileId: newStuId,
+      user: updatedUser,
+    };
+  };
+
   const verifyCurrentStudentEmail = () => {
     if (apiConfig.mode === 'real') {
       showToast(
-        'La vérification d’adresse email par SMTP n’est pas encore activée côté backend (prévue dans le lot SF-010C).'
+        'Utilisez le lien reçu par email ou le bouton « Renvoyer le lien » pour vérifier votre adresse.'
       );
       return;
     }
@@ -1153,15 +1675,44 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
    * - Permet de sélectionner un organisme précis (`organizationId`) si l'utilisateur représente plusieurs organismes.
    * - N'accorde jamais de nouveaux droits.
    */
-  const switchAuthorizedWorkspace = (
+  const switchAuthorizedWorkspace = async (
     targetRole: UserRole,
     organizationId?: string
-  ): boolean => {
+  ): Promise<boolean> => {
     if (apiConfig.mode === 'real') {
-      showToast(
-        'Le basculement d’espace côté serveur sera activé dans le lot SF-010D (POST /api/v1/auth/workspace/switch).'
-      );
-      return false;
+      if (!realAccount) {
+        showToast('Veuillez vous connecter pour changer d’espace.');
+        return false;
+      }
+      try {
+        let updated: UserAccount;
+        if (sessionCoordinatorRef.current) {
+          updated = await sessionCoordinatorRef.current.switchWorkspace(
+            realAccount,
+            targetRole,
+            targetRole === 'ORGANIZATION' ? (organizationId ?? null) : null
+          );
+        } else {
+          const switchRes = await authApiService.switchActiveWorkspace(
+            targetRole,
+            targetRole === 'ORGANIZATION' ? (organizationId ?? null) : null
+          );
+          if (!switchRes?.user) {
+            showToast('Impossible de confirmer le changement d’espace auprès du serveur.');
+            return false;
+          }
+          updated = adaptApiUserAccountToUi(switchRes.user);
+        }
+        setRealAccount(updated);
+        showToast(
+          `Espace actif : ${getWorkspaceDisplayLabel(updated.activeWorkspace)}.`
+        );
+        return true;
+      } catch (err) {
+        const formatted = formatApiErrorForUser(err);
+        showToast(formatted.message);
+        return false;
+      }
     }
     const validation = validateWorkspaceSwitch({
       grantedRoles: currentUser.grantedRoles || [currentUser.role],
@@ -1200,7 +1751,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     showToast(
       targetRole === 'ORGANIZATION'
         ? `Espace Organisme actif${orgLabel ? ` : ${orgLabel}` : ''}.`
-        : `Basculement vers l’espace ${targetRole} effectué.`
+        : `Basculement vers ${getWorkspaceDisplayLabel(targetRole)} effectué.`
     );
     return true;
   };
@@ -1211,6 +1762,33 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
    * - soit après une approbation (APPROVED) lorsque l'utilisateur souhaite représenter un AUTRE organisme.
    */
   const startNewPartnerOrganizationRequest: AppContextValue['startNewPartnerOrganizationRequest'] = () => {
+    if (guardRealModeUnconnectedMutation('Demande de partenariat', 'le LOT 2 / SF-080')) {
+      return {
+        id: '',
+        applicantUserId: currentUser.id,
+        applicantStudentId: currentStudent.id,
+        applicantFullName: currentUser.fullName,
+        applicantEmail: currentUser.email,
+        status: 'DRAFT',
+        officialName: '',
+        organizationType: 'Fondation',
+        country: '',
+        city: '',
+        address: '',
+        website: '',
+        description: '',
+        professionalEmail: '',
+        professionalPhone: '',
+        representativeName: currentUser.fullName,
+        representativeRole: '',
+        requestMotivation: '',
+        legalRegistrationNumber: '',
+        documents: [],
+        createdAt: '',
+        updatedAt: '',
+        decisionHistory: [],
+      };
+    }
     const nowIso = '2026-11-24T10:00:00Z';
     const newDraft: PartnerOrganizationRequest = {
       id: `preq-${Date.now()}`,
@@ -1255,6 +1833,33 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const savePartnerOrganizationRequestDraft: AppContextValue['savePartnerOrganizationRequestDraft'] = (
     patch
   ) => {
+    if (guardRealModeUnconnectedMutation('Sauvegarde de demande de partenariat', 'le LOT 2 / SF-080')) {
+      return {
+        id: patch.id || '',
+        applicantUserId: currentUser.id,
+        applicantStudentId: currentStudent.id,
+        applicantFullName: currentUser.fullName,
+        applicantEmail: currentUser.email,
+        status: 'DRAFT',
+        officialName: patch.officialName || '',
+        organizationType: patch.organizationType || 'Fondation',
+        country: patch.country || '',
+        city: patch.city || '',
+        address: patch.address || '',
+        website: patch.website || '',
+        description: patch.description || '',
+        professionalEmail: patch.professionalEmail || '',
+        professionalPhone: patch.professionalPhone || '',
+        representativeName: patch.representativeName || currentUser.fullName,
+        representativeRole: patch.representativeRole || '',
+        requestMotivation: patch.requestMotivation || '',
+        legalRegistrationNumber: patch.legalRegistrationNumber || '',
+        documents: patch.documents || [],
+        createdAt: '',
+        updatedAt: '',
+        decisionHistory: [],
+      };
+    }
     const myRequests = (state.partnerRequests || []).filter(
       (r) => r.applicantUserId === currentUser.id
     );
@@ -1327,6 +1932,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const submitPartnerOrganizationRequest: AppContextValue['submitPartnerOrganizationRequest'] = (
     patch
   ) => {
+    if (guardRealModeUnconnectedMutation('Soumission de demande de partenariat', 'le LOT 2 / SF-080')) {
+      return {
+        success: false,
+        error: 'Les demandes de partenariat seront connectées au backend dans SF-080.',
+      };
+    }
     const myRequests = (state.partnerRequests || []).filter(
       (r) => r.applicantUserId === currentUser.id
     );
@@ -1493,6 +2104,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     newStatus,
     note
   ) => {
+    if (guardRealModeUnconnectedMutation('Décision sur demande partenaire', 'SF-080')) return;
     setState((prev) => {
       const target = (prev.partnerRequests || []).find((r) => r.id === requestId);
       if (!target) return prev;
@@ -1718,6 +2330,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     doc,
     mode
   ) => {
+    if (guardRealModeUnconnectedMutation('Accès justificatif confidentiel', 'SF-080')) return;
     setState((prev) => {
       const req = (prev.partnerRequests || []).find((r) => r.id === requestId);
       const auditLogs = appendAuditLog(
@@ -1752,6 +2365,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     memberRole,
     roleTitle
   ) => {
+    if (guardRealModeUnconnectedMutation('Gestion des membres organisme', 'SF-015B')) return;
     setState((prev) => {
       const org = prev.organizations.find((o) => o.id === orgId);
       const targetUser = prev.users.find((u) => u.id === userId);
@@ -1819,7 +2433,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   // Legacy registerStudentAccount removed in FE-005 (replaced by registerPublicStudentAccount)
 
-  const updateStudentProfile = (studentId: string, patch: Partial<StudentProfile>) => {
+  const updateStudentProfile = (studentId: string, patch: Partial<StudentProfile>): boolean => {
+    if (guardRealModeUnconnectedMutation('Mise à jour du profil académique', 'le LOT 2 (SF-020)')) {
+      return false;
+    }
     setState((prev) => {
       const students = prev.students.map((stu) => {
         if (stu.id !== studentId) return stu;
@@ -1831,9 +2448,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       return { ...prev, students };
     });
     showToast('Profil académique mis à jour et sauvegardé localement.');
+    return true;
   };
 
   const addStudentAcademicRecord: AppContextValue['addStudentAcademicRecord'] = (record) => {
+    if (guardRealModeUnconnectedMutation('Ajout de diplôme / parcours académique', 'le LOT 2 (SF-020)')) return;
     setState((prev) => {
       const stuId = currentStudent.id;
       const students = prev.students.map((stu) => {
@@ -1867,6 +2486,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   const removeStudentAcademicRecord = (recordId: string) => {
+    if (guardRealModeUnconnectedMutation('Suppression d’un diplôme', 'le LOT 2 (SF-020)')) return;
     setState((prev) => {
       const stuId = currentStudent.id;
       const students = prev.students.map((stu) => {
@@ -1883,6 +2503,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   const toggleSavedScholarship = (scholarshipId: string) => {
+    if (guardRealModeUnconnectedMutation('Sauvegarde de bourse en favori', 'le LOT 2 (SF-031)')) return;
     setState((prev) => {
       const stuId = currentStudent.id;
       let added = false;
@@ -1903,6 +2524,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   const toggleInstitutionalVisibility = (enabled: boolean, allowScoreSharing?: boolean) => {
+    if (guardRealModeUnconnectedMutation('Confidentialité & visibilité institutionnelle', 'le LOT 2 (SF-020)')) return;
     setState((prev) => {
       const stuId = currentStudent.id;
       const nowIso = '2026-11-24T08:00:00Z';
@@ -1936,6 +2558,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   const respondToInvitation = (invitationId: string, accept: boolean, note?: string) => {
+    if (guardRealModeUnconnectedMutation('Réponse aux invitations', 'le LOT 3')) return;
     setState((prev) => {
       const targetInv = prev.invitations.find((i) => i.id === invitationId);
       if (!targetInv) return prev;
@@ -2009,6 +2632,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   const submitApplication = (scholarshipId: string, motivationNote?: string) => {
+    if (guardRealModeUnconnectedMutation('Dépôt de candidature', 'le LOT 3')) return;
     const scholarship = state.scholarships.find((s) => s.id === scholarshipId);
     if (!scholarship) return;
 
@@ -2056,6 +2680,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   const updateOrganizationProfile = (orgId: string, patch: Partial<OrganizationProfile>) => {
+    if (guardRealModeUnconnectedMutation('Mise à jour profil organisme', 'le LOT 3 (SF-015A)')) return;
     setState((prev) => ({
       ...prev,
       organizations: prev.organizations.map((o) => (o.id === orgId ? { ...o, ...patch } : o)),
@@ -2064,6 +2689,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   const createOrUpdateScholarship = (scholarship: Scholarship) => {
+    if (guardRealModeUnconnectedMutation('Création / édition de programme organisme', 'le LOT 3')) return;
     setState((prev) => {
       const exists = prev.scholarships.some((s) => s.id === scholarship.id);
       const enriched: Scholarship = {
@@ -2093,6 +2719,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   const submitOrganizationScholarshipForCuration = (scholarshipId: string) => {
+    if (guardRealModeUnconnectedMutation('Soumission à curation', 'le LOT 3')) return;
     setState((prev) => ({
       ...prev,
       scholarships: prev.scholarships.map((s) =>
@@ -2117,6 +2744,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     scholarshipId: string,
     message: string
   ) => {
+    if (guardRealModeUnconnectedMutation('Envoi d’invitation candidat', 'le LOT 3')) return;
     const student = state.students.find(
       (s) =>
         s.id === studentOrPublicTokenId ||
@@ -2175,6 +2803,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     score?: number,
     decisionJustification?: string
   ) => {
+    if (guardRealModeUnconnectedMutation('Mise à jour de candidature', 'le LOT 3')) return;
     setState((prev) => {
       const targetApp = prev.applications.find((a) => a.id === applicationId);
       const applications = prev.applications.map((app) => {
@@ -2214,6 +2843,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     roleTitle: string,
     permissionLevel: 'LECTURE_SEULE' | 'EVALUATION_DOSSIERS' | 'DECISION_FINALE'
   ) => {
+    if (guardRealModeUnconnectedMutation('Ajout d’un évaluateur', 'SF-015B')) return;
     setState((prev) => ({
       ...prev,
       organizations: prev.organizations.map((org) =>
@@ -2254,6 +2884,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   const changeOrganizationPlan = (orgId: string, planId: PlanTierId) => {
+    if (guardRealModeUnconnectedMutation('Changement d’abonnement', 'le LOT 3')) return;
     setState((prev) => {
       const organizations = prev.organizations.map((o) =>
         o.id === orgId ? { ...o, activePlan: planId } : o
@@ -2293,6 +2924,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     planId: PlanTierId,
     requestNote?: string
   ) => {
+    if (guardRealModeUnconnectedMutation('Demande d’abonnement organisme', 'le LOT 3')) return;
     setState((prev) => {
       const org = prev.organizations.find((o) => o.id === orgId);
       const newReq: SubscriptionRequest = {
@@ -2322,6 +2954,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     approve: boolean,
     reason?: string
   ) => {
+    if (guardRealModeUnconnectedMutation('Décision abonnement', 'le LOT 3')) return;
     setState((prev) => {
       const target = (prev.subscriptionRequests || []).find((r) => r.id === requestId);
       if (!target) return prev;
@@ -2384,6 +3017,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     updatedFields?: Partial<Scholarship>,
     summaryNote?: string
   ) => {
+    if (guardRealModeUnconnectedMutation('Décision de curation', 'le LOT 4 (SF-032)')) return;
     setState((prev) => {
       const scholarships = prev.scholarships.map((sch) => {
         if (sch.id !== scholarshipId) return sch;
@@ -2429,6 +3063,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   const createOfficialSource: AppContextValue['createOfficialSource'] = (payload) => {
+    if (guardRealModeUnconnectedMutation('Création de source officielle', 'le LOT 4 (SF-051A)')) return;
     setState((prev) => {
       const newSrc: OfficialSource = {
         id: `src-${Date.now()}`,
@@ -2456,6 +3091,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     reliabilityStatus: OfficialSource['reliabilityStatus'],
     notes?: string
   ) => {
+    if (guardRealModeUnconnectedMutation('Mise à jour de fiabilité source', 'le LOT 4')) return;
     setState((prev) => ({
       ...prev,
       sources: prev.sources.map((src) =>
@@ -2476,6 +3112,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     duplicateId: string,
     action: 'MERGED_ARCHIVED' | 'DISMISSED'
   ) => {
+    if (guardRealModeUnconnectedMutation('Résolution de doublon', 'le LOT 4')) return;
     setState((prev) => {
       const dup = prev.duplicates.find((d) => d.id === duplicateId);
       const duplicates = prev.duplicates.map((d) =>
@@ -2503,6 +3140,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   const toggleUserActiveStatus = (userId: string, explicitActive?: boolean) => {
+    if (guardRealModeUnconnectedMutation('Activation / désactivation de compte', 'le LOT 4')) return;
     setState((prev) => {
       const target = prev.users.find((u) => u.id === userId);
       const nextActive = explicitActive !== undefined ? explicitActive : !target?.active;
@@ -2523,6 +3161,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   const changeUserRole = (userId: string, newRole: UserRole) => {
+    if (guardRealModeUnconnectedMutation('Modification des rôles utilisateur', 'le LOT 4')) return;
     setState((prev) => {
       const target = prev.users.find((u) => u.id === userId);
       const prevRoles = target?.grantedRoles || (target ? [target.role] : []);
@@ -2565,6 +3204,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     orgId: string,
     verificationStatus: OrganizationProfile['verificationStatus']
   ) => {
+    if (guardRealModeUnconnectedMutation('Vérification d’organisme', 'SF-080')) return;
     setState((prev) => {
       const org = prev.organizations.find((o) => o.id === orgId);
       const isVerified = verificationStatus === 'VERIFIED';
@@ -2597,6 +3237,35 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const createAdminScholarshipDraft: AppContextValue['createAdminScholarshipDraft'] = (
     draftInput
   ) => {
+    if (guardRealModeUnconnectedMutation('Création de brouillon de bourse', 'le LOT 4 (SF-030)')) {
+      return {
+        id: '',
+        title: draftInput.title?.trim() || '',
+        publicationStatus: 'DRAFT',
+        acquisitionChannel: draftInput.acquisitionChannel || 'ADMIN_MANUAL',
+        issuerOrganizationId: draftInput.issuerOrganizationId,
+        issuerOrganizationName: draftInput.issuerOrganizationName?.trim() || '',
+        hostCountry: draftInput.hostCountry?.trim() || '',
+        fundingType: draftInput.fundingType || '',
+        financialSummary: draftInput.financialSummary?.trim() || '',
+        deadline: draftInput.deadline || '',
+        startDate: draftInput.startDate || '',
+        durationMonths: draftInput.durationMonths ?? null,
+        description: draftInput.description?.trim() || '',
+        benefits: draftInput.benefits || [],
+        requiredDocuments: draftInput.requiredDocuments || [],
+        criteria: draftInput.criteria ?? null,
+        sourceName: draftInput.sourceName?.trim() || '',
+        sourceUrl: draftInput.sourceUrl?.trim() || '',
+        applicationUrl: draftInput.applicationUrl?.trim() || undefined,
+        internalNotes: draftInput.internalNotes?.trim() || '',
+        missingPublicationFields: [],
+        createdBy: currentUser.fullName,
+        createdAt: '',
+        updatedAt: '',
+        version: 0,
+      };
+    }
     const newDraft: ScholarshipDraft = {
       id: `draft-${Date.now()}`,
       title: draftInput.title?.trim() || 'Nouveau brouillon de bourse',
@@ -2661,6 +3330,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     draftId: string,
     patch: Partial<ScholarshipDraft>
   ) => {
+    if (guardRealModeUnconnectedMutation('Modification de brouillon de bourse', 'le LOT 4 (SF-030)')) return;
     setState((prev) => ({
       ...prev,
       adminDrafts: (prev.adminDrafts || []).map((d) => {
@@ -2679,6 +3349,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   const submitAdminDraftForReview = (draftId: string) => {
+    if (guardRealModeUnconnectedMutation('Soumission d’un brouillon à validation', 'le LOT 4 (SF-032)')) return;
     setState((prev) => ({
       ...prev,
       adminDrafts: (prev.adminDrafts || []).map((d) =>
@@ -2696,6 +3367,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   const publishAdminScholarshipDraft = (draftId: string, editorialNote?: string) => {
+    if (guardRealModeUnconnectedMutation('Publication de bourse vérifiée', 'le LOT 4 (SF-032)')) return;
     const targetDraft = (state.adminDrafts || []).find((d) => d.id === draftId);
     if (!targetDraft) return;
 
@@ -2715,15 +3387,29 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       organizationName: targetDraft.issuerOrganizationName,
       organizationType: 'Coopération internationale',
       hostCountry: targetDraft.hostCountry,
-      fundingType: targetDraft.fundingType,
+      fundingType:
+        targetDraft.fundingType || 'Bourse complète (Frais + Vie + Transport)',
       financialSummary: targetDraft.financialSummary,
       deadline: targetDraft.deadline,
       startDate: targetDraft.startDate,
-      durationMonths: targetDraft.durationMonths,
+      durationMonths: targetDraft.durationMonths ?? 12,
       description: targetDraft.description,
       benefits: targetDraft.benefits,
       requiredDocuments: targetDraft.requiredDocuments,
-      criteria: targetDraft.criteria,
+      criteria: targetDraft.criteria || {
+        eligibleNationalities: ['Toutes'],
+        requiredResidenceCountries: ['Tous'],
+        requiredDiplomaObtained: [],
+        targetStudyLevels: [],
+        eligibleDomains: ['Tous domaines'],
+        minGradeOut20: null,
+        maxAge: null,
+        requiredLanguage: 'Français',
+        minLanguageLevel: 'B2',
+        requiresLanguageCertification: false,
+        specificConditions: [],
+        preferentialCriteria: [],
+      },
       isDemoData: true,
       sourceName: targetDraft.sourceName,
       sourceUrl: targetDraft.sourceUrl,
@@ -2775,6 +3461,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   const archiveAdminScholarship = (idOrDraftId: string) => {
+    if (guardRealModeUnconnectedMutation('Archivage de bourse', 'le LOT 4 (SF-032)')) return;
     setState((prev) => {
       const adminDrafts = (prev.adminDrafts || []).map((d) =>
         d.id === idOrDraftId
@@ -2797,6 +3484,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   const markNotificationRead = (notificationId: string) => {
+    if (guardRealModeUnconnectedMutation('Notifications serveur', 'les lots suivants')) return;
     setState((prev) => ({
       ...prev,
       notifications: prev.notifications.map((n) =>
@@ -2806,6 +3494,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   const markAllNotificationsRead = () => {
+    if (guardRealModeUnconnectedMutation('Notifications serveur', 'les lots suivants')) return;
     setState((prev) => ({
       ...prev,
       notifications: prev.notifications.map((n) => ({ ...n, read: true })),
@@ -2813,11 +3502,37 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     showToast('Toutes vos notifications ont été marquées comme lues.');
   };
 
+  const isRealModeActive = apiConfig.mode === 'real';
+
   return (
     <AppContext.Provider
       value={{
         ...state,
+        users: isRealModeActive ? (realAccount ? [realAccount] : []) : state.users,
+        students: isRealModeActive
+          ? realAccount?.studentProfileId
+            ? [currentStudent]
+            : []
+          : state.students,
+        organizations: isRealModeActive
+          ? currentOrganization.id
+            ? [currentOrganization]
+            : []
+          : state.organizations,
+        scholarships: isRealModeActive ? [] : state.scholarships,
+        invitations: isRealModeActive ? [] : state.invitations,
+        applications: isRealModeActive ? [] : state.applications,
+        sources: isRealModeActive ? [] : state.sources,
+        duplicates: isRealModeActive ? [] : state.duplicates,
+        notifications: isRealModeActive ? [] : state.notifications,
+        subscriptions: isRealModeActive ? [] : state.subscriptions,
+        auditLogs: isRealModeActive ? [] : state.auditLogs,
+        adminDrafts: isRealModeActive ? [] : state.adminDrafts || [],
+        ingestionJobs: isRealModeActive ? [] : state.ingestionJobs || [],
+        organizationCampaigns: isRealModeActive ? [] : state.organizationCampaigns || [],
+        subscriptionRequests: isRealModeActive ? [] : state.subscriptionRequests || [],
         isAuthenticated,
+        isRestoringSession,
         currentUser,
         currentStudent,
         currentOrganization,
@@ -2836,10 +3551,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         refreshCurrentUserFromApi,
         authenticateUser,
         registerPublicStudentAccount,
+        registerGenericUserAccount,
+        activateVoluntaryStudentProfile,
         verifyCurrentStudentEmail,
         clearAuthAfterPasswordReset,
         switchAuthorizedWorkspace,
-        partnerRequests: state.partnerRequests || [],
+        partnerRequests: isRealModeActive ? [] : state.partnerRequests || [],
         savePartnerOrganizationRequestDraft,
         submitPartnerOrganizationRequest,
         startNewPartnerOrganizationRequest,
