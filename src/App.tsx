@@ -23,6 +23,7 @@ import {
   RegisterPage,
 } from './features/auth/AuthPages';
 import { EmailVerificationPage } from './features/auth/EmailVerificationViews';
+import { UserAccountWorkspacePage } from './features/auth/UserAccountWorkspacePage';
 import {
   StudentDashboardPage,
   StudentEligibilityPage,
@@ -82,7 +83,12 @@ export default function App() {
             />
             <Route path="/tarification" element={<PricingPage />} />
             <Route path="/connexion" element={<LoginPage />} />
+            <Route path="/login" element={<Navigate to="/connexion" replace />} />
+            <Route path="/auth/login" element={<Navigate to="/connexion" replace />} />
             <Route path="/inscription" element={<RegisterPage />} />
+            <Route path="/register" element={<RegisterPage />} />
+            <Route path="/auth/register" element={<RegisterPage />} />
+            <Route path="/auth/register/student" element={<RegisterPage />} />
             <Route
               path="/verification-email"
               element={<EmailVerificationPage />}
@@ -103,6 +109,14 @@ export default function App() {
               path="/auth/reset-password"
               element={<ForgotPasswordPage key="forgot-reset-canonical" initialStep="RESET" />}
             />
+          </Route>
+
+          {/* 1 bis. ESPACE COMPTE GÉNÉRIQUE (USER — FE-016) */}
+          <Route element={<ProtectedRoute requiredWorkspace="USER" />}>
+            <Route element={<WorkspaceLayout workspaceRole="USER" />}>
+              <Route path="/account" element={<UserAccountWorkspacePage />} />
+              <Route path="/compte" element={<UserAccountWorkspacePage />} />
+            </Route>
           </Route>
 
           {/* 2. ESPACE ÉTUDIANT */}

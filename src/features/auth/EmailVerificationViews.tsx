@@ -20,7 +20,11 @@ import { ScholarFindApiError } from '../../api/httpClient';
 import { authApiService } from '../../api/services/scholarfindServices';
 import { useApp } from '../../context/AppContext';
 import { AuthBrandHeader } from './AuthPages';
-import { resolveDefaultWorkspacePathForRole } from './authAndPartnerLogic';
+import {
+  getWorkspaceDisplayLabel,
+  resolveDefaultWorkspacePathForRole,
+} from './authAndPartnerLogic';
+import { UserRole } from '../../types';
 import {
   classifyRecoveryTokenError,
   computeCooldownRemainingSeconds,
@@ -45,7 +49,13 @@ export const EmailVerificationPendingPanel: React.FC<{
   email: string;
   fullName?: string;
   cooldownSeconds?: number;
-}> = ({ email, fullName, cooldownSeconds = DEFAULT_RESEND_COOLDOWN_SECONDS }) => {
+  targetWorkspace?: UserRole;
+}> = ({
+  email,
+  fullName,
+  cooldownSeconds = DEFAULT_RESEND_COOLDOWN_SECONDS,
+  targetWorkspace,
+}) => {
   const { apiConfig, currentUser, isAuthenticated } = useApp();
   const navigate = useNavigate();
 
@@ -122,8 +132,15 @@ export const EmailVerificationPendingPanel: React.FC<{
     }
   };
 
-  const activeWorkspace = currentUser?.activeWorkspace || currentUser?.role || 'STUDENT';
-  const studentSpacePath = resolveDefaultWorkspacePathForRole(activeWorkspace);
+  const activeWorkspace: UserRole =
+    targetWorkspace || currentUser?.activeWorkspace || currentUser?.role || 'STUDENT';
+  const targetSpacePath = resolveDefaultWorkspacePathForRole(activeWorkspace);
+  const continueButtonLabel =
+    activeWorkspace === 'USER'
+      ? 'Continuer vers Mon compte'
+      : activeWorkspace === 'STUDENT'
+      ? 'Continuer vers mon espace étudiant'
+      : `Continuer vers ${getWorkspaceDisplayLabel(activeWorkspace)}`;
 
   return (
     <div className="mx-auto max-w-2xl px-4 py-6 sm:py-10 sm:px-6">
@@ -235,10 +252,11 @@ export const EmailVerificationPendingPanel: React.FC<{
         <div className="flex flex-col sm:flex-row gap-3 pt-1">
           <button
             type="button"
-            onClick={() => navigate(isAuthenticated ? studentSpacePath : '/connexion', { replace: true })}
+            data-testid="verification-continue-workspace-btn"
+            onClick={() => navigate(isAuthenticated ? targetSpacePath : '/connexion', { replace: true })}
             className="flex-1 min-h-[48px] inline-flex items-center justify-center gap-2 rounded-xl bg-[#3457D5] px-5 py-3 text-sm font-bold text-white shadow-sm hover:bg-[#2845B5] transition-colors motion-reduce:transition-none cursor-pointer"
           >
-            <span>Continuer vers mon espace étudiant</span>
+            <span>{continueButtonLabel}</span>
             <ArrowRight className="h-4 w-4 shrink-0" />
           </button>
 

@@ -30,6 +30,14 @@ import {
   X,
 } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
+import {
+  getSelectableOrganizations,
+  getSelectableWorkspaces,
+} from '../../api/sessionManager';
+import {
+  getWorkspaceDisplayLabel,
+  resolveDefaultWorkspacePathForRole,
+} from '../../features/auth/authAndPartnerLogic';
 import { UserRole } from '../../types';
 
 interface NavItem {
@@ -71,11 +79,10 @@ export const WorkspaceLayout: React.FC<{ workspaceRole: UserRole }> = ({
   const navigate = useNavigate();
   const location = useLocation();
 
-  const hasDualStudentOrgAccess = Boolean(
-    !isRealMode &&
-      currentUser.grantedRoles?.includes('STUDENT') &&
-      currentUser.grantedRoles?.includes('ORGANIZATION')
-  );
+  const selectableWorkspaces = getSelectableWorkspaces(currentUser);
+  const activeOrgMemberships = getSelectableOrganizations(currentUser);
+  const hasMultipleWorkspacesOrOrgs =
+    selectableWorkspaces.length > 1 || activeOrgMemberships.length > 1;
 
   // Synchronise l'espace actif uniquement en mode mock (en mode réel, ProtectedRoute protège strictement les routes)
   useEffect(() => {
@@ -83,7 +90,7 @@ export const WorkspaceLayout: React.FC<{ workspaceRole: UserRole }> = ({
     const activeWorkspace = currentUser.activeWorkspace || currentUser.role;
     if (activeWorkspace !== workspaceRole) {
       if (currentUser.grantedRoles?.includes(workspaceRole)) {
-        switchAuthorizedWorkspace(workspaceRole);
+        void switchAuthorizedWorkspace(workspaceRole);
       } else {
         switchDemoRole(workspaceRole);
       }
@@ -105,27 +112,22 @@ export const WorkspaceLayout: React.FC<{ workspaceRole: UserRole }> = ({
     return () => document.removeEventListener('mousedown', handleClickOutside);
   }, []);
 
-  const handleLogout = () => {
+  const handleLogout = async () => {
     setAvatarDropdownOpen(false);
-    logoutUser();
+    setMobileMenuOpen(false);
+    await logoutUser();
     navigate(isRealMode ? '/connexion' : '/');
   };
 
-  const activeOrgMemberships = (currentUser.organizationMemberships || []).filter(
-    (m) => m.status === 'ACTIVE'
-  );
-
-  const handleAuthorizedWorkspaceSwitch = (
-    targetRole: 'STUDENT' | 'ORGANIZATION',
+  const handleAuthorizedWorkspaceSwitch = async (
+    targetRole: UserRole,
     organizationId?: string
   ) => {
     setAvatarDropdownOpen(false);
-    if (switchAuthorizedWorkspace(targetRole, organizationId)) {
-      navigate(
-        targetRole === 'ORGANIZATION'
-          ? '/organisme/tableau-de-bord'
-          : '/etudiant/tableau-de-bord'
-      );
+    setMobileMenuOpen(false);
+    const ok = await switchAuthorizedWorkspace(targetRole, organizationId);
+    if (ok) {
+      navigate(resolveDefaultWorkspacePathForRole(targetRole));
     }
   };
 
@@ -164,6 +166,30 @@ export const WorkspaceLayout: React.FC<{ workspaceRole: UserRole }> = ({
     UserRole,
     { sectionTitle: string; items: NavItem[] }[]
   > = {
+    USER: [
+      {
+        sectionTitle: 'Compte',
+        items: [
+          {
+            label: 'Mon compte',
+            to: '/account',
+            icon: User,
+            activePrefixes: ['/account', '/compte'],
+          },
+          {
+            label: 'Explorer les bourses',
+            to: '/bourses',
+            icon: Compass,
+            activePrefixes: ['/bourses', '/catalogue'],
+          },
+          {
+            label: 'Guide',
+            to: '/fonctionnement',
+            icon: FileSearch,
+          },
+        ],
+      },
+    ],
     STUDENT: [
       {
         sectionTitle: 'Navigation',
@@ -425,6 +451,11 @@ export const WorkspaceLayout: React.FC<{ workspaceRole: UserRole }> = ({
     UserRole,
     { title: string; subtitle: string; initials: string }
   > = {
+    USER: {
+      title: 'Mon compte',
+      subtitle: currentUser.fullName || 'Compte utilisateur',
+      initials: computeInitials(currentUser.fullName || 'SF', 'US'),
+    },
     STUDENT: {
       title: 'Espace Étudiant',
       subtitle: isRealMode
@@ -460,6 +491,18 @@ export const WorkspaceLayout: React.FC<{ workspaceRole: UserRole }> = ({
       activePrefixes?: string[];
     }[]
   > = {
+    USER: [
+      {
+        label: 'Compte',
+        to: '/account',
+        icon: User,
+        activePrefixes: ['/account', '/compte'],
+      },
+      { label: 'Catalogue', to: '/bourses', icon: Compass },
+      { label: 'Guide', to: '/fonctionnement', icon: FileSearch },
+      { label: 'Organismes', to: '/organismes', icon: Building2 },
+      { label: 'Accueil', to: '/', icon: Home },
+    ],
     STUDENT: [
       {
         label: 'Accueil',
@@ -713,6 +756,17 @@ export const WorkspaceLayout: React.FC<{ workspaceRole: UserRole }> = ({
                 <div className="grid grid-cols-2 gap-1">
                   <button
                     type="button"
+                    onClick={() => handleRoleSwitch('USER', '/account')}
+                    className={`col-span-2 px-2 py-1 rounded-lg text-[11px] font-medium text-left border cursor-pointer ${
+                      workspaceRole === 'USER'
+                        ? 'bg-[#3457D5] text-white border-[#3457D5]'
+                        : 'bg-white text-[#253047] border-[#E6ECF5]'
+                    }`}
+                  >
+                    Mon compte (USER)
+                  </button>
+                  <button
+                    type="button"
                     onClick={() =>
                       handleRoleSwitch('STUDENT', '/etudiant/tableau-de-bord')
                     }
@@ -803,30 +857,38 @@ export const WorkspaceLayout: React.FC<{ workspaceRole: UserRole }> = ({
           </div>
 
           <div className="flex items-center gap-1.5 sm:gap-2.5 shrink-0">
-            {/* Bouton de basculement d'espace lorsque le compte utilisateur dispose des deux permissions (STUDENT + ORGANIZATION) */}
-            {hasDualStudentOrgAccess &&
-              (workspaceRole === 'STUDENT' || workspaceRole === 'ORGANIZATION') && (
-                <button
-                  type="button"
-                  onClick={() =>
-                    handleAuthorizedWorkspaceSwitch(
-                      workspaceRole === 'STUDENT' ? 'ORGANIZATION' : 'STUDENT'
-                    )
-                  }
-                  className="inline-flex items-center gap-1.5 min-h-[40px] sm:min-h-[38px] rounded-xl border border-[#3457D5] bg-[#EBF0FF]/70 px-2.5 sm:px-3 py-1.5 text-xs font-bold text-[#3457D5] hover:bg-[#3457D5] hover:text-white transition-colors cursor-pointer"
-                  data-testid="header-workspace-switcher-btn"
-                >
-                  <Repeat className="w-3.5 h-3.5 shrink-0" />
-                  <span className="hidden sm:inline">
-                    {workspaceRole === 'STUDENT'
-                      ? 'Basculer vers Espace Organisme'
-                      : 'Basculer vers Espace Étudiant'}
-                  </span>
-                  <span className="sm:hidden">
-                    {workspaceRole === 'STUDENT' ? 'Org.' : 'Étu.'}
-                  </span>
-                </button>
-              )}
+            {/* Bouton de basculement rapide d'espace lorsque le compte dispose de plusieurs espaces autorisés */}
+            {hasMultipleWorkspacesOrOrgs && (
+              <button
+                type="button"
+                onClick={() => {
+                  const nextWorkspace =
+                    selectableWorkspaces.find((w) => w !== workspaceRole) ||
+                    (activeOrgMemberships.length > 1 ? 'ORGANIZATION' : workspaceRole);
+                  void handleAuthorizedWorkspaceSwitch(
+                    nextWorkspace,
+                    nextWorkspace === 'ORGANIZATION'
+                      ? activeOrgMemberships.find(
+                          (m) => m.organizationId !== currentUser.activeOrganizationId
+                        )?.organizationId || activeOrgMemberships[0]?.organizationId
+                      : undefined
+                  );
+                }}
+                className="inline-flex items-center gap-1.5 min-h-[40px] sm:min-h-[38px] rounded-xl border border-[#3457D5] bg-[#EBF0FF]/70 px-2.5 sm:px-3 py-1.5 text-xs font-bold text-[#3457D5] hover:bg-[#3457D5] hover:text-white transition-colors cursor-pointer"
+                data-testid="header-workspace-switcher-btn"
+              >
+                <Repeat className="w-3.5 h-3.5 shrink-0" />
+                <span className="hidden sm:inline">
+                  {selectableWorkspaces.length === 2
+                    ? `Basculer vers ${getWorkspaceDisplayLabel(
+                        selectableWorkspaces.find((w) => w !== workspaceRole) ||
+                          workspaceRole
+                      )}`
+                    : 'Changer d’espace'}
+                </span>
+                <span className="sm:hidden">Espace</span>
+              </button>
+            )}
 
             {workspaceRole === 'STUDENT' && (
               <Link
@@ -921,86 +983,120 @@ export const WorkspaceLayout: React.FC<{ workspaceRole: UserRole }> = ({
                     )}
                   </div>
 
-                  {/* Option de basculement d'espace multi-rôles & multi-organismes (POST /auth/workspace/switch) */}
-                  {hasDualStudentOrgAccess && (
-                    <div className="pb-1.5 mb-1 border-b border-[#E6ECF5] space-y-1">
-                      {workspaceRole !== 'STUDENT' && (
-                        <button
-                          type="button"
-                          role="menuitem"
-                          onClick={() => handleAuthorizedWorkspaceSwitch('STUDENT')}
-                          className="w-full min-h-[44px] sm:min-h-0 flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-bold text-[#3457D5] bg-[#EBF0FF]/70 hover:bg-[#EBF0FF] transition-colors cursor-pointer text-left"
-                        >
-                          <Repeat className="w-4 h-4 shrink-0" />
-                          <span>Basculer vers l’Espace Étudiant</span>
-                        </button>
-                      )}
-
-                      {activeOrgMemberships.length > 0 ? (
-                        activeOrgMemberships.map((mem) => {
-                          const isCurrentOrg =
-                            workspaceRole === 'ORGANIZATION' &&
-                            currentOrganization.id === mem.organizationId;
+                  {/* Sélecteur unifié 5 espaces & multi-organismes (POST /auth/workspace/switch — réel et mock) */}
+                  {hasMultipleWorkspacesOrOrgs && (
+                    <div
+                      className="pb-1.5 mb-1 border-b border-[#E6ECF5] space-y-1"
+                      data-testid="avatar-workspace-switcher-list"
+                    >
+                      <div className="px-3 pt-1 text-[10px] font-bold uppercase tracking-wider text-[#69768C]">
+                        Mes espaces autorisés
+                      </div>
+                      {selectableWorkspaces
+                        .filter((ws) => ws !== 'ORGANIZATION')
+                        .map((ws) => {
+                          const isCurrentWs = workspaceRole === ws;
                           return (
                             <button
-                              key={mem.membershipId}
+                              key={ws}
                               type="button"
                               role="menuitem"
-                              onClick={() =>
-                                handleAuthorizedWorkspaceSwitch(
-                                  'ORGANIZATION',
-                                  mem.organizationId
-                                )
-                              }
-                              className={`w-full min-h-[44px] sm:min-h-0 flex items-center justify-between gap-2 px-3 py-2 rounded-xl text-xs font-bold transition-colors cursor-pointer text-left ${
-                                isCurrentOrg
-                                  ? 'bg-[#14533C] text-white'
-                                  : 'text-[#14533C] bg-[#DDF5EB]/60 hover:bg-[#DDF5EB]'
+                              disabled={isCurrentWs}
+                              onClick={() => void handleAuthorizedWorkspaceSwitch(ws)}
+                              className={`w-full min-h-[44px] sm:min-h-0 flex items-center justify-between gap-2 px-3 py-2 rounded-xl text-xs font-bold transition-colors text-left ${
+                                isCurrentWs
+                                  ? 'bg-[#3457D5] text-white cursor-default'
+                                  : 'text-[#3457D5] bg-[#EBF0FF]/70 hover:bg-[#EBF0FF] cursor-pointer'
                               }`}
                             >
                               <span className="flex items-center gap-2 min-w-0">
-                                <Building2 className="w-3.5 h-3.5 shrink-0" />
+                                <Repeat className="w-3.5 h-3.5 shrink-0" />
                                 <span className="truncate">
-                                  {mem.organizationName}
+                                  {getWorkspaceDisplayLabel(ws)}
                                 </span>
                               </span>
                               <span
                                 className={`shrink-0 rounded px-1.5 py-0.5 text-[10px] font-mono ${
-                                  isCurrentOrg
+                                  isCurrentWs
                                     ? 'bg-white/20 text-white'
-                                    : 'bg-white text-[#14533C]'
+                                    : 'bg-white text-[#3457D5]'
                                 }`}
                               >
-                                {mem.memberRole}
+                                {ws}
                               </span>
                             </button>
                           );
-                        })
-                      ) : (
-                        <button
-                          type="button"
-                          role="menuitem"
-                          onClick={() =>
-                            handleAuthorizedWorkspaceSwitch(
-                              workspaceRole === 'STUDENT'
-                                ? 'ORGANIZATION'
-                                : 'STUDENT'
-                            )
-                          }
-                          className="w-full min-h-[44px] sm:min-h-0 flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-bold text-[#14533C] bg-[#DDF5EB]/60 hover:bg-[#DDF5EB] transition-colors cursor-pointer text-left"
-                        >
-                          <Repeat className="w-4 h-4 shrink-0" />
-                          <span>
-                            {workspaceRole === 'STUDENT'
-                              ? 'Basculer vers l’Espace Organisme'
-                              : 'Basculer vers l’Espace Étudiant'}
-                          </span>
-                        </button>
-                      )}
+                        })}
+
+                      {selectableWorkspaces.includes('ORGANIZATION') &&
+                        (activeOrgMemberships.length > 0 ? (
+                          activeOrgMemberships.map((mem) => {
+                            const isCurrentOrg =
+                              workspaceRole === 'ORGANIZATION' &&
+                              (currentUser.activeOrganizationId ||
+                                currentOrganization.id) === mem.organizationId;
+                            return (
+                              <button
+                                key={mem.membershipId}
+                                type="button"
+                                role="menuitem"
+                                disabled={isCurrentOrg}
+                                onClick={() =>
+                                  void handleAuthorizedWorkspaceSwitch(
+                                    'ORGANIZATION',
+                                    mem.organizationId
+                                  )
+                                }
+                                className={`w-full min-h-[44px] sm:min-h-0 flex items-center justify-between gap-2 px-3 py-2 rounded-xl text-xs font-bold transition-colors text-left ${
+                                  isCurrentOrg
+                                    ? 'bg-[#14533C] text-white cursor-default'
+                                    : 'text-[#14533C] bg-[#DDF5EB]/60 hover:bg-[#DDF5EB] cursor-pointer'
+                                }`}
+                              >
+                                <span className="flex items-center gap-2 min-w-0">
+                                  <Building2 className="w-3.5 h-3.5 shrink-0" />
+                                  <span className="truncate">
+                                    {mem.organizationName}
+                                  </span>
+                                </span>
+                                <span
+                                  className={`shrink-0 rounded px-1.5 py-0.5 text-[10px] font-mono ${
+                                    isCurrentOrg
+                                      ? 'bg-white/20 text-white'
+                                      : 'bg-white text-[#14533C]'
+                                  }`}
+                                >
+                                  {mem.memberRole}
+                                </span>
+                              </button>
+                            );
+                          })
+                        ) : (
+                          <button
+                            type="button"
+                            role="menuitem"
+                            onClick={() =>
+                              void handleAuthorizedWorkspaceSwitch('ORGANIZATION')
+                            }
+                            className="w-full min-h-[44px] sm:min-h-0 flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-bold text-[#14533C] bg-[#DDF5EB]/60 hover:bg-[#DDF5EB] transition-colors cursor-pointer text-left"
+                          >
+                            <Building2 className="w-3.5 h-3.5 shrink-0" />
+                            <span>Espace Organisme</span>
+                          </button>
+                        ))}
                     </div>
                   )}
 
-                  {workspaceRole === 'STUDENT' ? (
+                  {workspaceRole === 'USER' ? (
+                    <Link
+                      to="/account"
+                      role="menuitem"
+                      className="flex items-center gap-2.5 min-h-[44px] sm:min-h-0 px-3 py-2 rounded-xl text-xs font-medium text-[#253047] hover:bg-[#F8FAFD] hover:text-[#3457D5] transition-colors"
+                    >
+                      <User className="w-4 h-4 text-[#3457D5]" />
+                      <span>Mon compte</span>
+                    </Link>
+                  ) : workspaceRole === 'STUDENT' ? (
                     <>
                       <Link
                         to="/etudiant/profil"
@@ -1064,7 +1160,7 @@ export const WorkspaceLayout: React.FC<{ workspaceRole: UserRole }> = ({
                       className="w-full min-h-[44px] sm:min-h-0 flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-medium text-[#B42318] hover:bg-[#B42318]/10 transition-colors cursor-pointer text-left"
                     >
                       <LogOut className="w-4 h-4" />
-                      <span>{isRealMode ? 'Déconnexion (locale)' : 'Déconnexion'}</span>
+                      <span>Déconnexion</span>
                     </button>
                   </div>
                 </div>
@@ -1076,28 +1172,76 @@ export const WorkspaceLayout: React.FC<{ workspaceRole: UserRole }> = ({
         {/* Tiroir mobile complet : toutes les routes de l'espace actif + bascule d'espace + menu démonstration */}
         {mobileMenuOpen && (
           <div className="md:hidden bg-white border-b border-[#E6ECF5] px-4 py-4 space-y-4 z-30 shadow-md max-h-[80dvh] overflow-y-auto">
-            {/* Bascule d'espace rapide (Étudiant <-> Organisme) si compte multi-rôle */}
-            {hasDualStudentOrgAccess &&
-              (workspaceRole === 'STUDENT' || workspaceRole === 'ORGANIZATION') && (
-                <div className="pb-3 border-b border-[#E6ECF5]">
-                  <button
-                    type="button"
-                    onClick={() =>
-                      handleAuthorizedWorkspaceSwitch(
-                        workspaceRole === 'STUDENT' ? 'ORGANIZATION' : 'STUDENT'
-                      )
-                    }
-                    className="w-full min-h-[44px] flex items-center justify-center gap-2 rounded-xl border border-[#3457D5] bg-[#EBF0FF] px-3.5 py-2.5 text-xs font-bold text-[#3457D5]"
-                  >
-                    <Repeat className="w-4 h-4 shrink-0" />
-                    <span>
-                      {workspaceRole === 'STUDENT'
-                        ? 'Basculer vers l’Espace Organisme'
-                        : 'Basculer vers l’Espace Étudiant'}
-                    </span>
-                  </button>
+            {/* Bascule d'espace unifiée mobile (5 espaces + multi-organismes) */}
+            {hasMultipleWorkspacesOrOrgs && (
+              <div
+                className="pb-3 border-b border-[#E6ECF5] space-y-1.5"
+                data-testid="mobile-workspace-switcher-list"
+              >
+                <div className="text-[11px] font-semibold uppercase tracking-wider text-[#69768C]">
+                  Mes espaces autorisés
                 </div>
-              )}
+                {selectableWorkspaces
+                  .filter((ws) => ws !== 'ORGANIZATION')
+                  .map((ws) => {
+                    const isCurrentWs = workspaceRole === ws;
+                    return (
+                      <button
+                        key={ws}
+                        type="button"
+                        disabled={isCurrentWs}
+                        onClick={() => void handleAuthorizedWorkspaceSwitch(ws)}
+                        className={`w-full min-h-[44px] flex items-center justify-between gap-2 rounded-xl border px-3.5 py-2.5 text-xs font-bold ${
+                          isCurrentWs
+                            ? 'border-[#3457D5] bg-[#3457D5] text-white'
+                            : 'border-[#3457D5] bg-[#EBF0FF] text-[#3457D5]'
+                        }`}
+                      >
+                        <span className="flex items-center gap-2 truncate">
+                          <Repeat className="w-4 h-4 shrink-0" />
+                          <span className="truncate">
+                            {getWorkspaceDisplayLabel(ws)}
+                          </span>
+                        </span>
+                        <span className="font-mono text-[10px] shrink-0">{ws}</span>
+                      </button>
+                    );
+                  })}
+                {selectableWorkspaces.includes('ORGANIZATION') &&
+                  activeOrgMemberships.map((mem) => {
+                    const isCurrentOrg =
+                      workspaceRole === 'ORGANIZATION' &&
+                      (currentUser.activeOrganizationId ||
+                        currentOrganization.id) === mem.organizationId;
+                    return (
+                      <button
+                        key={mem.membershipId}
+                        type="button"
+                        disabled={isCurrentOrg}
+                        onClick={() =>
+                          void handleAuthorizedWorkspaceSwitch(
+                            'ORGANIZATION',
+                            mem.organizationId
+                          )
+                        }
+                        className={`w-full min-h-[44px] flex items-center justify-between gap-2 rounded-xl border px-3.5 py-2.5 text-xs font-bold ${
+                          isCurrentOrg
+                            ? 'border-[#14533C] bg-[#14533C] text-white'
+                            : 'border-[#14533C]/40 bg-[#DDF5EB] text-[#14533C]'
+                        }`}
+                      >
+                        <span className="flex items-center gap-2 truncate">
+                          <Building2 className="w-4 h-4 shrink-0" />
+                          <span className="truncate">{mem.organizationName}</span>
+                        </span>
+                        <span className="font-mono text-[10px] shrink-0">
+                          {mem.memberRole}
+                        </span>
+                      </button>
+                    );
+                  })}
+              </div>
+            )}
 
             {/* Navigation complète de l'espace courant (accès à 100% des pages sur mobile) */}
             <div className="space-y-3">
@@ -1207,6 +1351,17 @@ export const WorkspaceLayout: React.FC<{ workspaceRole: UserRole }> = ({
                 </div>
               )}
               <div className="grid grid-cols-2 gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => handleRoleSwitch('USER', '/account')}
+                  className={`col-span-2 min-h-[44px] px-3 py-2 text-xs font-medium rounded-xl border cursor-pointer ${
+                    workspaceRole === 'USER'
+                      ? 'bg-[#3457D5] text-white border-[#3457D5]'
+                      : 'border-[#E6ECF5] bg-[#F8FAFD] text-[#253047]'
+                  }`}
+                >
+                  Mon compte (USER)
+                </button>
                 <button
                   type="button"
                   onClick={() =>

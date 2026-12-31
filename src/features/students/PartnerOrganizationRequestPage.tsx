@@ -456,8 +456,8 @@ export const PartnerOrganizationRequestPage: React.FC = () => {
           {hasOrganizationPermission && (
             <button
               type="button"
-              onClick={() => {
-                if (switchAuthorizedWorkspace('ORGANIZATION')) {
+              onClick={async () => {
+                if (await switchAuthorizedWorkspace('ORGANIZATION')) {
                   navigate('/organisme/tableau-de-bord');
                 }
               }}
@@ -1619,9 +1619,9 @@ export const PartnerOrganizationRequestPage: React.FC = () => {
                 <div className="flex flex-wrap items-center gap-2 shrink-0">
                   <button
                     type="button"
-                    onClick={() => {
+                    onClick={async () => {
                       if (
-                        switchAuthorizedWorkspace(
+                        await switchAuthorizedWorkspace(
                           'ORGANIZATION',
                           existingRequest.createdOrganizationId
                         )

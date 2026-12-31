@@ -1,9 +1,13 @@
 import { getApiRuntimeConfig } from './apiConfig';
 import { ApiErrorDto } from './openapi.types';
-import { clearAccessToken, getAccessToken } from './tokenStore';
+import {
+  clearAccessToken,
+  getAccessToken,
+  readXsrfTokenFromCookie,
+} from './tokenStore';
 
 /**
- * Erreur typée conforme au schéma `ApiError` du contrat OpenAPI v1.2.0.
+ * Erreur typée conforme au schéma `ApiError` du contrat OpenAPI v1.2.15.
  */
 export class ScholarFindApiError extends Error {
   public readonly status: number;
@@ -46,10 +50,23 @@ export interface HttpRequestOptions {
   bodyType?: 'json' | 'multipart';
   responseType?: 'json' | 'blob' | 'void';
   headers?: Record<string, string>;
-  /** Ne pas injecter Authorization: Bearer (ex: /auth/login, /auth/register/student) */
+  /** Ne pas injecter Authorization: Bearer (ex: /auth/login, /auth/register*, /auth/refresh) */
   skipAuthHeader?: boolean;
   /** Ne pas déclencher le callback global de session expirée sur 401 */
   skipUnauthorizedHandler?: boolean;
+  /** Ne jamais tenter de POST /auth/refresh automatique sur 401 pour cet appel */
+  skipAuthRefresh?: boolean;
+  /**
+   * Autorise explicitement 1 unique retry après refresh sur une méthode non-GET/PUT/DELETE
+   * lorsqu'elle est idempotente par contrat (ex: POST /auth/workspace/switch, POST /students/me/profile/activate).
+   * Par défaut, aucun POST/PATCH métier n'est rejoué aveuglément pour éviter tout doublon.
+   */
+  retryOnUnauthorized?: boolean;
+  /**
+   * Identifiant d'organisme actif à transmettre via `X-Organization-Id`
+   * EXCLUSIVEMENT sur les routes `/organizations/*` concernées (SF-015A).
+   */
+  organizationId?: string | null;
   /** Délai d'attente maximal en millisecondes (défaut 15000 ms) */
   timeoutMs?: number;
 }
@@ -79,6 +96,75 @@ function notifyUnauthorized(error: ScholarFindApiError): void {
       // Isoler les erreurs des abonnés UI
     }
   }
+}
+
+type AuthRefreshHandler = () => Promise<string | null>;
+let authRefreshHandler: AuthRefreshHandler | null = null;
+let inFlightHttpRefresh: Promise<string | null> | null = null;
+
+/**
+ * Enregistre le gestionnaire unique de renouvellement de JWT (FE-010D `single-flight`).
+ */
+export function registerAuthRefreshHandler(
+  handler: AuthRefreshHandler | null
+): () => void {
+  authRefreshHandler = handler;
+  return () => {
+    if (authRefreshHandler === handler) {
+      authRefreshHandler = null;
+    }
+  };
+}
+
+async function runSingleFlightRefresh(): Promise<string | null> {
+  if (!authRefreshHandler) {
+    return null;
+  }
+  if (!inFlightHttpRefresh) {
+    const handler = authRefreshHandler;
+    inFlightHttpRefresh = (async () => {
+      try {
+        return await handler();
+      } catch {
+        return null;
+      } finally {
+        inFlightHttpRefresh = null;
+      }
+    })();
+  }
+  return inFlightHttpRefresh;
+}
+
+const NON_REFRESHABLE_AUTH_PATHS = new Set<string>([
+  '/auth/login',
+  '/auth/register',
+  '/auth/register/student',
+  '/auth/refresh',
+  '/auth/logout',
+  '/auth/verify-email',
+  '/auth/resend-verification',
+  '/auth/password/forgot',
+  '/auth/password/reset',
+]);
+
+const MUTATING_HTTP_METHODS = new Set<string>(['POST', 'PUT', 'PATCH', 'DELETE']);
+const SAFE_AUTO_RETRY_METHODS = new Set<string>(['GET', 'HEAD', 'PUT', 'DELETE']);
+
+function canRetryAfter401(
+  method: string,
+  cleanPath: string,
+  options: HttpRequestOptions,
+  alreadyRetried: boolean
+): boolean {
+  if (alreadyRetried) return false;
+  if (!authRefreshHandler) return false;
+  if (options.skipAuthRefresh || options.skipAuthHeader) return false;
+  if (NON_REFRESHABLE_AUTH_PATHS.has(cleanPath)) return false;
+
+  if (options.retryOnUnauthorized === true) {
+    return true;
+  }
+  return SAFE_AUTO_RETRY_METHODS.has(method);
 }
 
 export function parseRetryAfterHeader(header: string | null): number | undefined {
@@ -112,16 +198,26 @@ export function parseContentDispositionFileName(header: string | null): string |
 }
 
 /**
- * Client HTTP centralisé pour le backend Java Spring Boot (FE-010B).
+ * Client HTTP centralisé pour le backend Java Spring Boot (FE-010B/C/D & OpenAPI v1.2.15).
  *
  * GARDE-FOUS :
  * - Refuse tout appel réseau si le mode courant est 'mock'.
  * - Lit le JWT exclusivement depuis `tokenStore` en mémoire (jamais `localStorage`).
  * - Envoie `credentials: 'include'` pour les cookies sécurisés `sf_refresh` / `XSRF-TOKEN`.
- * - Ne bascule jamais silencieusement vers les mocks en cas d'erreur.
+ * - Relit dynamiquement `XSRF-TOKEN` et injecte `X-XSRF-TOKEN` sur les mutations (`POST/PUT/PATCH/DELETE`),
+ *   y compris après rotation lors d'un refresh, sans jamais lire `sf_refresh`.
+ * - Transmet `X-Organization-Id` uniquement sur les routes `/organizations/*` lorsque demandé.
+ * - Intercepteur 401 `single-flight` borné à 1 tentative max et sans rejeu aveugle des POST non idempotents.
  */
 export async function executeHttpRequest<TResponse>(
   options: HttpRequestOptions
+): Promise<TResponse> {
+  return executeHttpRequestInternal<TResponse>(options, false);
+}
+
+async function executeHttpRequestInternal<TResponse>(
+  options: HttpRequestOptions,
+  alreadyRetried: boolean
 ): Promise<TResponse> {
   const config = getApiRuntimeConfig();
 
@@ -135,6 +231,7 @@ export async function executeHttpRequest<TResponse>(
     });
   }
 
+  const method = (options.method || 'GET').toUpperCase();
   const baseUrl = config.baseUrl.replace(/\/+$/, '');
   const cleanPath = options.path.startsWith('/') ? options.path : `/${options.path}`;
   const origin =
@@ -163,7 +260,7 @@ export async function executeHttpRequest<TResponse>(
     ...options.headers,
   };
 
-  if (options.body !== undefined && !isMultipart) {
+  if (options.body !== undefined && !isMultipart && !headers['Content-Type']) {
     headers['Content-Type'] = 'application/json';
   }
 
@@ -172,6 +269,23 @@ export async function executeHttpRequest<TResponse>(
     if (inMemoryToken) {
       headers['Authorization'] = `Bearer ${inMemoryToken}`;
     }
+  }
+
+  // Relecture dynamique du cookie XSRF-TOKEN à chaque mutation (prend en compte la rotation CSRF)
+  if (MUTATING_HTTP_METHODS.has(method) && !headers['X-XSRF-TOKEN']) {
+    const xsrfToken = readXsrfTokenFromCookie();
+    if (xsrfToken) {
+      headers['X-XSRF-TOKEN'] = xsrfToken;
+    }
+  }
+
+  // Transmission de X-Organization-Id strictement réservée aux routes /organizations/*
+  if (
+    options.organizationId &&
+    cleanPath.startsWith('/organizations/') &&
+    !headers['X-Organization-Id']
+  ) {
+    headers['X-Organization-Id'] = options.organizationId;
   }
 
   const requestBody: BodyInit | undefined =
@@ -191,7 +305,7 @@ export async function executeHttpRequest<TResponse>(
   let response: Response;
   try {
     response = await fetch(url.toString(), {
-      method: options.method || 'GET',
+      method,
       headers,
       body: requestBody,
       credentials: 'include',
@@ -219,6 +333,17 @@ export async function executeHttpRequest<TResponse>(
     }
   }
 
+  // Intercepteur 401 contrôlé (1 unique tentative via single-flight refresh)
+  if (
+    response.status === 401 &&
+    canRetryAfter401(method, cleanPath, options, alreadyRetried)
+  ) {
+    const refreshedToken = await runSingleFlightRefresh();
+    if (refreshedToken) {
+      return executeHttpRequestInternal<TResponse>(options, true);
+    }
+  }
+
   if (response.status === 204 || options.responseType === 'void') {
     if (response.ok) {
       return undefined as unknown as TResponse;
@@ -242,7 +367,6 @@ export async function executeHttpRequest<TResponse>(
   const trimmedText = text.trim();
 
   if (response.ok && trimmedText.length === 0) {
-    // HTTP 202 / 204 (ou 2xx) sans corps : retourner undefined sans tenter response.json()
     return undefined as unknown as TResponse;
   }
 
@@ -252,7 +376,6 @@ export async function executeHttpRequest<TResponse>(
       parsed = JSON.parse(trimmedText);
     } catch {
       if (response.ok) {
-        // Ne jamais masquer une erreur de parsing JSON lorsqu'un contenu JSON invalide est présent sur une réponse 2xx
         throw new ScholarFindApiError({
           status: response.status,
           path: cleanPath,

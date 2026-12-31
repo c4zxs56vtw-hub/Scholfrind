@@ -923,6 +923,30 @@ export const ScholarshipDetailPage: React.FC = () => {
 
   const scholarship =
     scholarships.find((s) => s.id === id) || scholarships[0];
+
+  if (!scholarship) {
+    return (
+      <div className="max-w-3xl mx-auto px-4 sm:px-6 py-12">
+        <div className="bg-white border border-[#E6ECF5] rounded-2xl p-6 sm:p-8 text-center space-y-3">
+          <h1 className="text-xl font-bold text-[#203454]">
+            Programme indisponible
+          </h1>
+          <p className="text-sm text-[#69768C]">
+            Cette bourse n’est pas disponible actuellement ou le catalogue réel sera connecté dans le LOT 2.
+          </p>
+          <div className="pt-2">
+            <Link
+              to="/bourses"
+              className="inline-flex items-center justify-center rounded-xl bg-[#3457D5] px-4 py-2.5 text-xs font-bold text-white hover:bg-[#2845B5]"
+            >
+              Retour au catalogue
+            </Link>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
   const report = evaluateForCurrentStudent(scholarship);
   const isSaved = currentStudent.savedScholarshipIds.includes(scholarship.id);
 

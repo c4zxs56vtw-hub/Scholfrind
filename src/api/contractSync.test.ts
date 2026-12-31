@@ -6,30 +6,49 @@ import test from 'node:test';
 import {
   adaptApiAuditLogToUi,
   adaptApiPartnershipRequestToUi,
+  adaptApiScholarshipDraftToUi,
+  adaptApiStudentProfileToUi,
   adaptApiUserAccountToUi,
   adaptUiPartnerRequestToCreateDraft,
   mapApiPartnershipDocumentTypeToUi,
   mapUiPartnerDocumentCategoryToApi,
 } from './adapters/openapiAdapters';
 import {
+  BACKEND_CAPABILITIES,
+  getContractOperationsRegistry,
+  UI_CONNECTED_CAPABILITIES,
+} from './apiConfig';
+import {
+  buildRegisterGenericAccountRequest,
   buildRegisterStudentRequest,
   buildUpdateUserRolesRequest,
+  getWorkspaceDisplayLabel,
+  resolveDefaultWorkspacePathForRole,
   validateWorkspaceSwitch,
 } from '../features/auth/authAndPartnerLogic';
 import { parseContentDispositionFileName, ScholarFindApiError } from './httpClient';
+import {
+  OPENAPI_CONTRACT_OPERATIONS,
+  OPENAPI_CONTRACT_SCHEMA_NAMES,
+} from './openapi.generated';
 import {
   adminApiService,
   authApiService,
   studentApiService,
 } from './services/scholarfindServices';
 import { INITIAL_USER_ACCOUNTS } from '../data/mockData';
-import type { ApiPartnershipRequestStatus, ApiUserAccountDto } from './openapi.types';
+import type {
+  ApiAuditActionType,
+  ApiPartnershipRequestStatus,
+  ApiUserAccountDto,
+  ApiUserRole,
+} from './openapi.types';
 
 const repoRoot = path.resolve(process.cwd());
 const canonicalPath = path.join(repoRoot, 'contracts', 'openapi', 'scholarfind-api.yaml');
 const publicMirrorPath = path.join(repoRoot, 'public', 'scholarfind-api.yaml');
 
-test('1. Contrat canonique OpenAPI v1.2.1 : métriques exactes et synchronisation SHA-256 unique', () => {
+test('1. Contrat canonique OpenAPI v1.2.15 : métriques exactes et synchronisation SHA-256 unique', () => {
   assert.equal(fs.existsSync(canonicalPath), true);
   assert.equal(fs.existsSync(publicMirrorPath), true);
 
@@ -49,15 +68,22 @@ test('1. Contrat canonique OpenAPI v1.2.1 : métriques exactes et synchronisatio
     .createHash('sha256')
     .update(yamlText.replace(/\r\n/g, '\n').replace(/\n/g, '\r\n'))
     .digest('hex');
-  assert.equal(lfSha, 'e94b8914279d772fb614927b7a226fa0f1f534651471af07e46defc673655327');
-  assert.equal(crlfSha, 'cbc31171a65cdf1811aac91206991921c7f1e6806baf2faee8922c961966ab96');
+  assert.equal(lfSha, '219d22da1448008ef17ce7ee89b0532059874e4a8ef2dc1e645569acc90a286c');
+  assert.equal(crlfSha, '712f6e20c2ac5117ec54fd271eaabe46941d9d32a5a0d6b9264b88938a633a55');
 
   assert.match(yamlText, /^openapi:\s*3\.0\.3$/m);
-  assert.match(yamlText, /^\s{2}version:\s*1\.2\.1$/m);
+  assert.match(yamlText, /^\s{2}version:\s*1\.2\.15$/m);
+  assert.equal(OPENAPI_CONTRACT_OPERATIONS.length, 135);
+  assert.equal(OPENAPI_CONTRACT_SCHEMA_NAMES.length, 175);
   assert.equal(yamlText.includes('      - PASSWORD_RESET'), true);
+  assert.equal(yamlText.includes('      - REFRESH_TOKEN_REUSE_DETECTED'), true);
+  assert.equal(yamlText.includes('      - WORKSPACE_SWITCHED'), true);
 
   // Vérification des routes canoniques clés et absence des anciennes routes
+  assert.equal(yamlText.includes('  /auth/register:'), true);
+  assert.equal(yamlText.includes('  /auth/register/student:'), true);
   assert.equal(yamlText.includes('  /auth/me:'), true);
+  assert.equal(yamlText.includes('  /students/me/profile/activate:'), true);
   assert.equal(yamlText.includes('  /admin/users/{userId}/roles:'), true);
   assert.equal(yamlText.includes('  /partnership-requests:'), true);
   assert.equal(yamlText.includes('  /partnership-requests/me/{requestId}/submit:'), true);
@@ -340,4 +366,153 @@ test('8. Non-régression des comptes mock : activeWorkspace, availableWorkspaces
   const multiOrgUser = INITIAL_USER_ACCOUNTS.find((u) => u.id === 'usr-org-1');
   assert.ok(multiOrgUser?.grantedRoles.includes('STUDENT'));
   assert.ok(multiOrgUser?.grantedRoles.includes('ORGANIZATION'));
+
+  const genericUser = INITIAL_USER_ACCOUNTS.find((u) => u.id === 'usr-user-1');
+  assert.ok(genericUser);
+  assert.equal(genericUser.activeWorkspace, 'USER');
+  assert.deepEqual(genericUser.grantedRoles, ['USER']);
+  assert.equal(genericUser.studentProfileId, null);
+});
+
+test('9. Registre contractuel v1.2.15 : 135 déclarées, 77 backend, 12 connectées UI (LOT 1), 58 verrouillées backend & parité 135/135 services', () => {
+  const registry = getContractOperationsRegistry();
+  assert.equal(registry.length, 135);
+
+  const backendImplemented = registry.filter((op) => op.implementedOnBackend);
+  const uiConnected = registry.filter((op) => op.connectedToUi);
+  const backendLocked = registry.filter((op) => !op.implementedOnBackend);
+
+  assert.equal(backendImplemented.length, 77);
+  assert.equal(uiConnected.length, 12);
+  assert.equal(backendLocked.length, 58);
+
+  // Invariant : aucune opération connectée à l'UI ne peut être absente du backend
+  for (const op of uiConnected) {
+    assert.equal(
+      op.implementedOnBackend,
+      true,
+      `Opération UI connectée non implémentée backend: ${op.operationId}`
+    );
+  }
+
+  // Vérification de la parité 135/135 des couples (method, path) dans scholarfindServices.ts
+  const servicesSrc = fs.readFileSync(
+    path.join(repoRoot, 'src', 'api', 'services', 'scholarfindServices.ts'),
+    'utf8'
+  );
+  const normalizeRoute = (p: string) =>
+    p.replace(/\$\{[^}]+\}/g, '{}').replace(/\{[^}]+\}/g, '{}').split('?')[0];
+  const serviceOps = new Set<string>();
+  const callRegex = /method:\s*'(GET|POST|PUT|PATCH|DELETE)'[\s\S]{0,140}?path:\s*(['`])([^'`]+)\2/g;
+  for (const m of servicesSrc.matchAll(callRegex)) {
+    serviceOps.add(`${m[1]} ${normalizeRoute(m[3])}`);
+  }
+  const missingInServices = OPENAPI_CONTRACT_OPERATIONS.filter(
+    (op) => !serviceOps.has(`${op.method} ${normalizeRoute(op.path)}`)
+  ).map((op) => `${op.method} ${op.path} (${op.operationId})`);
+  assert.deepEqual(missingInServices, []);
+  assert.equal(BACKEND_CAPABILITIES.authGenericRegister, true);
+  assert.equal(BACKEND_CAPABILITIES.studentProfileActivation, true);
+  assert.equal(UI_CONNECTED_CAPABILITIES.adminAiExtraction, false);
+});
+
+test('10. Adaptateurs OpenAPI v1.2.15 : zéro valeur fictive inventée (profil étudiant & brouillon bourse) + 5 rôles & 32 AuditActionType', () => {
+  // 1) Profil étudiant vide -> aucune invention de pays, diplôme ou date
+  const emptyStudentUi = adaptApiStudentProfileToUi({
+    id: 'stu-empty',
+    userId: 'usr-empty',
+    firstName: 'Claire',
+    lastName: 'Mbarga',
+    email: 'claire@example.cm',
+    isMinor: undefined,
+    nationality: undefined,
+    residenceCountry: undefined,
+    city: undefined,
+    highestDiplomaObtained: null,
+    highestDiplomaName: undefined,
+    currentStudyLevel: null,
+    targetStudyLevel: null,
+    studyDomain: null,
+    currentInstitution: undefined,
+    academicYear: undefined,
+    averageGrade: null,
+    gradingScale: 'SUR_20',
+    normalizedGradeOut20: null,
+    languages: [],
+    preferredDestinationCountries: [],
+    preferredFundingTypes: [],
+    institutionalVisibilityEnabled: false,
+    allowAcademicScoreSharing: false,
+    savedScholarshipIds: [],
+    academicRecords: [],
+    updatedAt: '',
+  });
+  assert.equal(emptyStudentUi.nationality, '');
+  assert.equal(emptyStudentUi.residenceCountry, '');
+  assert.equal(emptyStudentUi.highestDiplomaObtained, '');
+  assert.equal(emptyStudentUi.updatedAt, '');
+  assert.equal(emptyStudentUi.averageGrade, null);
+
+  // 2) Brouillon bourse minimal -> aucune invention de deadline, startDate, durationMonths ou criteria
+  const emptyDraftUi = adaptApiScholarshipDraftToUi({
+    id: 'draft-empty',
+    title: 'Bourse Test',
+    publicationStatus: 'DRAFT',
+    acquisitionChannel: 'ADMIN_MANUAL',
+    issuerOrganizationName: 'Fondation Test',
+    hostCountry: 'Cameroun',
+    fundingType: undefined,
+    deadline: null,
+    startDate: null,
+    durationMonths: null,
+    criteria: undefined,
+    sourceUrl: null,
+    missingPublicationFields: ['deadline', 'sourceUrl'],
+    createdBy: 'Admin',
+    createdAt: '2026-12-30T00:00:00Z',
+    updatedAt: '2026-12-30T00:00:00Z',
+    version: 1,
+  });
+  assert.equal(emptyDraftUi.deadline, '');
+  assert.equal(emptyDraftUi.startDate, '');
+  assert.equal(emptyDraftUi.fundingType, '');
+  assert.equal(emptyDraftUi.durationMonths, null);
+  assert.equal(emptyDraftUi.criteria, null);
+
+  // 3) 5 rôles canoniques + RegisterAccountRequest générique (USER uniquement, 0 champ académique)
+  const allRoles: ApiUserRole[] = ['USER', 'STUDENT', 'ORGANIZATION', 'CURATOR', 'ADMIN'];
+  assert.equal(allRoles.length, 5);
+  assert.equal(getWorkspaceDisplayLabel('USER'), 'Mon compte');
+  assert.equal(resolveDefaultWorkspacePathForRole('USER'), '/account');
+
+  const genericReq = buildRegisterGenericAccountRequest({
+    firstName: ' Claire ',
+    lastName: ' Mbarga ',
+    email: ' CLAIRE@ORG.CM ',
+    password: 'Password#2026',
+    termsAccepted: true,
+    privacyNoticeAcknowledged: true,
+  });
+  assert.deepEqual(Object.keys(genericReq).sort(), [
+    'email',
+    'firstName',
+    'lastName',
+    'password',
+    'privacyNoticeAcknowledged',
+    'termsAccepted',
+  ]);
+  assert.equal(genericReq.email, 'claire@org.cm');
+
+  // 4) 32 valeurs AuditActionType dans le YAML canonique
+  const yamlText = fs.readFileSync(canonicalPath, 'utf8');
+  const auditSectionMatch = yamlText.match(/AuditActionType:\s*\n\s*type:\s*string\s*\n\s*enum:\s*\n((?:\s*-\s*[A-Z0-9_]+\s*\n)+)/);
+  assert.ok(auditSectionMatch, 'Enum AuditActionType introuvable dans le contrat OpenAPI');
+  const yamlAuditValues = auditSectionMatch[1]
+    .split('\n')
+    .map((line) => line.replace(/^\s*-\s*/, '').trim())
+    .filter(Boolean) as ApiAuditActionType[];
+  assert.equal(yamlAuditValues.length, 32);
+  assert.ok(yamlAuditValues.includes('REFRESH_TOKEN_REUSE_DETECTED'));
+  assert.ok(yamlAuditValues.includes('WORKSPACE_SWITCHED'));
+  assert.ok(yamlAuditValues.includes('SESSION_REVOKED'));
 });

@@ -625,12 +625,14 @@ test('FE-010C-F2. Isolation mock/real : 0 fetch en mock, intégration active des
   const realCalls: Array<{ url: string; authHeader?: string }> = [];
 
   try {
-    // 1. Capacités backend synchronisées (SF-010C actif, SF-010D verrouillé)
+    // 1. Capacités backend synchronisées (LOT 1 : SF-010C, SF-010D & SF-016 actifs ; denyAll verrouillés)
     assert.equal(BACKEND_CAPABILITIES.emailVerification, true);
     assert.equal(BACKEND_CAPABILITIES.passwordReset, true);
-    assert.equal(BACKEND_CAPABILITIES.sessionRefresh, false);
-    assert.equal(BACKEND_CAPABILITIES.serverLogout, false);
-    assert.equal(BACKEND_CAPABILITIES.workspaceSwitch, false);
+    assert.equal(BACKEND_CAPABILITIES.sessionRefresh, true);
+    assert.equal(BACKEND_CAPABILITIES.serverLogout, true);
+    assert.equal(BACKEND_CAPABILITIES.workspaceSwitch, true);
+    assert.equal(BACKEND_CAPABILITIES.partnershipRequests, false);
+    assert.equal(BACKEND_CAPABILITIES.adminGovernanceAndBilling, false);
 
     // 2. Mode mock : 0 appel fetch et scénarios simulés déterministes intacts
     saveApiRuntimeConfig({ mode: 'mock', baseUrl: '/api/v1' });

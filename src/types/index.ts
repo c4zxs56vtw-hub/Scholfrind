@@ -3,7 +3,7 @@
  * Conçus pour être directement alignés avec les DTOs de la future API REST Java Spring Boot + PostgreSQL.
  */
 
-export type UserRole = 'STUDENT' | 'ORGANIZATION' | 'CURATOR' | 'ADMIN';
+export type UserRole = 'USER' | 'STUDENT' | 'ORGANIZATION' | 'CURATOR' | 'ADMIN';
 
 export type AcademicLevel =
   | 'Baccalauréat'
@@ -129,6 +129,7 @@ export type PublicationStatus = 'DRAFT' | 'PENDING_REVIEW' | 'PUBLISHED' | 'ARCH
 
 export type ScholarshipAcquisitionChannel =
   | 'ADMIN_MANUAL'
+  | 'AI_ASSISTED'
   | 'ORGANIZATION_SUBMISSION'
   | 'AUTOMATED_IMPORT';
 
@@ -141,7 +142,7 @@ export interface ScholarshipCriteria {
   eligibleDomains: StudyDomain[];
   minGradeOut20: number | null;
   maxAge: number | null;
-  requiredLanguage?: 'Français' | 'Anglais' | 'Allemand';
+  requiredLanguage?: 'Français' | 'Anglais' | 'Allemand' | 'Espagnol' | 'Mandarin';
   minLanguageLevel?: LanguageLevel;
   requiresLanguageCertification: boolean;
   specificConditions: string[];
@@ -402,7 +403,7 @@ export interface UserAccount {
   linkedOrganizationId?: string;
 }
 
-export type AuditActorRole = 'STUDENT' | 'ORGANIZATION' | 'CURATOR' | 'ADMIN' | 'SYSTEM';
+export type AuditActorRole = 'USER' | 'STUDENT' | 'ORGANIZATION' | 'CURATOR' | 'ADMIN' | 'SYSTEM';
 
 export type AuditActionType =
   | 'CURATION_DECISION'
@@ -413,6 +414,10 @@ export type AuditActionType =
   | 'ACCOUNT_STATUS'
   | 'EMAIL_VERIFIED'
   | 'PASSWORD_RESET'
+  | 'REFRESH_TOKEN_REUSE_DETECTED'
+  | 'AUTH_LOGOUT'
+  | 'WORKSPACE_SWITCHED'
+  | 'SESSION_REVOKED'
   | 'PARTNERSHIP_SUBMITTED'
   | 'PARTNERSHIP_REVIEW_STARTED'
   | 'PARTNERSHIP_MORE_INFO_REQUESTED'
@@ -420,7 +425,19 @@ export type AuditActionType =
   | 'PARTNERSHIP_REJECTED'
   | 'PARTNERSHIP_DOCUMENT_ACCESSED'
   | 'USER_ROLE_CHANGED'
-  | 'ORG_MEMBERSHIP_CHANGED';
+  | 'ORG_MEMBERSHIP_CHANGED'
+  | 'SCHOLARSHIP_SUBMITTED_FOR_REVIEW'
+  | 'SCHOLARSHIP_PUBLISHED'
+  | 'SCHOLARSHIP_ARCHIVED'
+  | 'OFFICIAL_SOURCE_UPDATED'
+  | 'DUPLICATE_RESOLVED'
+  | 'AI_EXTRACTION_COMPLETED'
+  | 'AI_DRAFT_CREATED'
+  | 'INGESTION_PREVIEW_FETCHED'
+  | 'INGESTION_SOURCE_POLICY_UPDATED'
+  | 'INGESTION_JOB_STARTED'
+  | 'INGESTION_JOB_COMPLETED'
+  | 'INGESTION_JOB_FAILED';
 
 export type AuditTargetType =
   | 'USER'
@@ -474,15 +491,15 @@ export interface ScholarshipDraft {
   issuerOrganizationId?: string;
   issuerOrganizationName: string;
   hostCountry: string;
-  fundingType: FundingType;
+  fundingType: FundingType | '';
   financialSummary: string;
   deadline: string;
   startDate: string;
-  durationMonths: number;
+  durationMonths: number | null;
   description: string;
   benefits: string[];
   requiredDocuments: string[];
-  criteria: ScholarshipCriteria;
+  criteria: ScholarshipCriteria | null;
   sourceName: string;
   sourceUrl: string;
   applicationUrl?: string;

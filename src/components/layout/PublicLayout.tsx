@@ -57,9 +57,9 @@ export const PublicLayout: React.FC = () => {
     navigate(path);
   };
 
-  const handleLogout = () => {
+  const handleLogout = async () => {
     setAvatarDropdownOpen(false);
-    logoutUser();
+    await logoutUser();
     navigate(isRealMode ? '/connexion' : '/');
   };
 
@@ -222,6 +222,17 @@ export const PublicLayout: React.FC = () => {
                   </div>
                   <button
                     type="button"
+                    onClick={() => handleQuickRoleEnter('USER', '/account')}
+                    className={`w-full min-h-[44px] sm:min-h-0 text-left px-3 py-2 rounded-xl text-xs font-medium cursor-pointer flex items-center ${
+                      isAuthenticated && currentUser.role === 'USER'
+                        ? 'bg-[#3457D5] text-white'
+                        : 'text-[#253047] hover:bg-[#F8FAFD]'
+                    }`}
+                  >
+                    Mon compte (USER)
+                  </button>
+                  <button
+                    type="button"
                     onClick={() =>
                       handleQuickRoleEnter(
                         'STUDENT',
@@ -323,38 +334,51 @@ export const PublicLayout: React.FC = () => {
                           {displayFullName}
                         </div>
                         <div className="text-[11px] text-[#69768C] truncate">
-                          {isRealMode
+                          {isRealMode || activeWorkspace === 'USER'
                             ? currentUser.email
                             : `Objectif ${currentStudent.targetStudyLevel || 'Bourse'} · ${currentStudent.studyDomain}`}
                         </div>
                       </div>
 
-                      <Link
-                        to="/etudiant/profil"
-                        role="menuitem"
-                        className="flex items-center gap-2.5 min-h-[44px] sm:min-h-0 px-3 py-2 rounded-xl text-xs font-medium text-[#253047] hover:bg-[#F8FAFD] hover:text-[#3457D5] transition-colors"
-                      >
-                        <User className="w-4 h-4 text-[#3457D5]" />
-                        <span>Mon profil</span>
-                      </Link>
+                      {activeWorkspace === 'USER' ? (
+                        <Link
+                          to="/account"
+                          role="menuitem"
+                          className="flex items-center gap-2.5 min-h-[44px] sm:min-h-0 px-3 py-2 rounded-xl text-xs font-medium text-[#253047] hover:bg-[#F8FAFD] hover:text-[#3457D5] transition-colors"
+                        >
+                          <User className="w-4 h-4 text-[#3457D5]" />
+                          <span>Mon compte</span>
+                        </Link>
+                      ) : (
+                        <>
+                          <Link
+                            to="/etudiant/profil"
+                            role="menuitem"
+                            className="flex items-center gap-2.5 min-h-[44px] sm:min-h-0 px-3 py-2 rounded-xl text-xs font-medium text-[#253047] hover:bg-[#F8FAFD] hover:text-[#3457D5] transition-colors"
+                          >
+                            <User className="w-4 h-4 text-[#3457D5]" />
+                            <span>Mon profil</span>
+                          </Link>
 
-                      <Link
-                        to="/etudiant/profil?mode=edit&step=4"
-                        role="menuitem"
-                        className="flex items-center gap-2.5 min-h-[44px] sm:min-h-0 px-3 py-2 rounded-xl text-xs font-medium text-[#253047] hover:bg-[#F8FAFD] hover:text-[#3457D5] transition-colors"
-                      >
-                        <SlidersHorizontal className="w-4 h-4 text-[#69768C]" />
-                        <span>Mes préférences</span>
-                      </Link>
+                          <Link
+                            to="/etudiant/profil?mode=edit&step=4"
+                            role="menuitem"
+                            className="flex items-center gap-2.5 min-h-[44px] sm:min-h-0 px-3 py-2 rounded-xl text-xs font-medium text-[#253047] hover:bg-[#F8FAFD] hover:text-[#3457D5] transition-colors"
+                          >
+                            <SlidersHorizontal className="w-4 h-4 text-[#69768C]" />
+                            <span>Mes préférences</span>
+                          </Link>
 
-                      <Link
-                        to="/etudiant/confidentialite"
-                        role="menuitem"
-                        className="flex items-center gap-2.5 min-h-[44px] sm:min-h-0 px-3 py-2 rounded-xl text-xs font-medium text-[#253047] hover:bg-[#F8FAFD] hover:text-[#3457D5] transition-colors"
-                      >
-                        <Settings className="w-4 h-4 text-[#69768C]" />
-                        <span>Paramètres</span>
-                      </Link>
+                          <Link
+                            to="/etudiant/confidentialite"
+                            role="menuitem"
+                            className="flex items-center gap-2.5 min-h-[44px] sm:min-h-0 px-3 py-2 rounded-xl text-xs font-medium text-[#253047] hover:bg-[#F8FAFD] hover:text-[#3457D5] transition-colors"
+                          >
+                            <Settings className="w-4 h-4 text-[#69768C]" />
+                            <span>Paramètres</span>
+                          </Link>
+                        </>
+                      )}
 
                       <div className="pt-1 mt-1 border-t border-[#E6ECF5]">
                         <button
@@ -364,7 +388,7 @@ export const PublicLayout: React.FC = () => {
                           className="w-full flex items-center gap-2.5 min-h-[44px] sm:min-h-0 px-3 py-2 rounded-xl text-xs font-medium text-[#B42318] hover:bg-[#B42318]/10 transition-colors cursor-pointer text-left"
                         >
                           <LogOut className="w-4 h-4" />
-                          <span>{isRealMode ? 'Déconnexion (locale)' : 'Déconnexion'}</span>
+                          <span>Déconnexion</span>
                         </button>
                       </div>
                     </div>
@@ -538,7 +562,7 @@ export const PublicLayout: React.FC = () => {
             <div>© 2026 SCHOLARFIND — Plateforme de découverte de bourses.</div>
             <div>
               {isRealMode
-                ? 'Authentification connectée au backend Spring Boot (SF-010B).'
+                ? 'Authentification & sessions connectées au backend Spring Boot (SF-010B/C/D · SF-016).'
                 : 'Données de démonstration interactives.'}
             </div>
           </div>

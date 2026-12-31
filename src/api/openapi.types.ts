@@ -1,14 +1,14 @@
 /**
  * Types et DTOs alignés sur le contrat canonique OpenAPI 3.0.3 :
- * contracts/openapi/scholarfind-api.yaml (version 1.2.1 — source unique de vérité)
+ * contracts/openapi/scholarfind-api.yaml (version 1.2.15 — source unique de vérité)
  *
- * IMPORTANT :
- * - Ce fichier représente exactement les schémas "wire" (JSON / multipart / binaire) du backend Java Spring Boot.
- * - Les composants React ne doivent pas dépendre directement de ces DTOs lorsque le format UI diffère :
- *   utiliser systématiquement les adaptateurs dans `src/api/adapters/`.
+ * Les 175 schémas et 135 opérations sont générés de façon reproductible dans
+ * `./openapi.generated` (`npm run openapi:types`) et ré-exportés ici.
  */
 
-export type ApiUserRole = 'STUDENT' | 'ORGANIZATION' | 'CURATOR' | 'ADMIN';
+export * from './openapi.generated';
+
+export type ApiUserRole = 'USER' | 'STUDENT' | 'ORGANIZATION' | 'CURATOR' | 'ADMIN';
 
 export type ApiAcademicLevel =
   | 'Baccalauréat'
@@ -58,6 +58,7 @@ export type ApiScholarshipStatus = 'OPEN' | 'CLOSING_SOON' | 'EXPIRED' | 'DRAFT'
 
 export type ApiScholarshipAcquisitionChannel =
   | 'ADMIN_MANUAL'
+  | 'AI_ASSISTED'
   | 'ORGANIZATION_SUBMISSION'
   | 'AUTOMATED_IMPORT';
 
@@ -192,6 +193,21 @@ export interface ApiUserAccountDto {
   readonly linkedEntityId?: string | null;
 }
 
+export interface ApiRegisterAccountRequest {
+  firstName: string;
+  lastName: string;
+  email: string;
+  password: string;
+  termsAccepted: boolean;
+  privacyNoticeAcknowledged: boolean;
+}
+
+export interface ApiStudentProfileActivationResponse {
+  studentProfileId: string;
+  newlyActivated: boolean;
+  user: ApiUserAccountDto;
+}
+
 export interface ApiRegisterStudentRequest {
   firstName: string;
   lastName: string;
@@ -294,12 +310,12 @@ export interface ApiStudentProfileDto {
   firstName: string;
   lastName: string;
   email: string;
-  birthYear?: number;
-  isMinor: boolean;
+  birthYear?: number | null;
+  isMinor?: boolean | null;
   guardianConsentVerified?: boolean | null;
-  nationality: string;
-  residenceCountry: string;
-  city?: string;
+  nationality?: string | null;
+  residenceCountry?: string | null;
+  city?: string | null;
   // Supporte les profils incomplets à l'inscription sans inventer de faux diplômes
   highestDiplomaObtained: ApiAcademicLevel | '' | null;
   highestDiplomaName?: string;
@@ -360,7 +376,7 @@ export interface ApiScholarshipCriteriaDto {
   eligibleDomains: ApiStudyDomain[];
   minGradeOut20?: number | null;
   maxAge?: number | null;
-  requiredLanguage?: 'Français' | 'Anglais' | 'Allemand' | null;
+  requiredLanguage?: 'Français' | 'Anglais' | 'Allemand' | 'Espagnol' | 'Mandarin' | null;
   minLanguageLevel?: ApiLanguageLevel;
   requiresLanguageCertification: boolean;
   specificConditions?: string[];
@@ -913,6 +929,10 @@ export type ApiAuditActionType =
   | 'ACCOUNT_STATUS'
   | 'EMAIL_VERIFIED'
   | 'PASSWORD_RESET'
+  | 'REFRESH_TOKEN_REUSE_DETECTED'
+  | 'AUTH_LOGOUT'
+  | 'WORKSPACE_SWITCHED'
+  | 'SESSION_REVOKED'
   | 'PARTNERSHIP_SUBMITTED'
   | 'PARTNERSHIP_REVIEW_STARTED'
   | 'PARTNERSHIP_MORE_INFO_REQUESTED'
@@ -920,7 +940,19 @@ export type ApiAuditActionType =
   | 'PARTNERSHIP_REJECTED'
   | 'PARTNERSHIP_DOCUMENT_ACCESSED'
   | 'USER_ROLE_CHANGED'
-  | 'ORG_MEMBERSHIP_CHANGED';
+  | 'ORG_MEMBERSHIP_CHANGED'
+  | 'SCHOLARSHIP_SUBMITTED_FOR_REVIEW'
+  | 'SCHOLARSHIP_PUBLISHED'
+  | 'SCHOLARSHIP_ARCHIVED'
+  | 'OFFICIAL_SOURCE_UPDATED'
+  | 'DUPLICATE_RESOLVED'
+  | 'AI_EXTRACTION_COMPLETED'
+  | 'AI_DRAFT_CREATED'
+  | 'INGESTION_PREVIEW_FETCHED'
+  | 'INGESTION_SOURCE_POLICY_UPDATED'
+  | 'INGESTION_JOB_STARTED'
+  | 'INGESTION_JOB_COMPLETED'
+  | 'INGESTION_JOB_FAILED';
 
 export type ApiAuditTargetType =
   | 'USER'

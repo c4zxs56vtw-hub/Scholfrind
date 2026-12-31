@@ -1,6 +1,7 @@
 import {
   ApiAcademicLevel,
   ApiOrganizationType,
+  ApiRegisterAccountRequest,
   ApiRegisterStudentRequest,
   ApiStudyDomain,
   ApiUpdateUserRolesRequest,
@@ -353,6 +354,34 @@ export function validateWorkspaceSwitch(params: {
 }
 
 /**
+ * Construit le DTO strict `RegisterAccountRequest` (`POST /api/v1/auth/register` — SF-016) :
+ * - Crée un compte utilisateur générique (`USER` uniquement, aucun profil académique).
+ * - Exige `termsAccepted === true` et `privacyNoticeAcknowledged === true`.
+ */
+export function buildRegisterGenericAccountRequest(input: {
+  firstName: string;
+  lastName: string;
+  email: string;
+  password: string;
+  termsAccepted: boolean;
+  privacyNoticeAcknowledged: boolean;
+}): ApiRegisterAccountRequest {
+  if (input.termsAccepted !== true || input.privacyNoticeAcknowledged !== true) {
+    throw new Error(
+      'Acceptation explicite des CGU (termsAccepted=true) et de la notice de confidentialité (privacyNoticeAcknowledged=true) requise.'
+    );
+  }
+  return {
+    firstName: input.firstName.trim(),
+    lastName: input.lastName.trim(),
+    email: input.email.trim().toLowerCase(),
+    password: input.password,
+    termsAccepted: true,
+    privacyNoticeAcknowledged: true,
+  };
+}
+
+/**
  * Construit le DTO strict `RegisterStudentRequest` conforme à OpenAPI v1.2.0 :
  * - Exige `termsAccepted === true` et `privacyNoticeAcknowledged === true` (jamais forcés).
  * - N'injecte jamais de pays, diplôme ou niveau fictif lorsque non renseignés.
@@ -456,11 +485,35 @@ export function enforcePublicRegistrationRole(): UserRole {
   return 'STUDENT';
 }
 
+export function enforceGenericAccountRegistrationRole(): UserRole {
+  return 'USER';
+}
+
 /**
- * Détermine la route d'accueil par défaut selon le rôle principal retourné par le backend.
+ * Libellé français lisible pour chacun des 5 espaces de travail OpenAPI v1.2.15.
+ */
+export function getWorkspaceDisplayLabel(role: UserRole): string {
+  switch (role) {
+    case 'USER':
+      return 'Mon compte';
+    case 'STUDENT':
+      return 'Espace Étudiant';
+    case 'ORGANIZATION':
+      return 'Espace Organisme';
+    case 'CURATOR':
+      return 'Espace Curateur';
+    case 'ADMIN':
+      return 'Espace Administrateur';
+  }
+}
+
+/**
+ * Détermine la route d'accueil par défaut selon l'espace actif retourné par le backend.
  */
 export function resolveDefaultWorkspacePathForRole(role: UserRole): string {
   switch (role) {
+    case 'USER':
+      return '/account';
     case 'STUDENT':
       return '/etudiant/tableau-de-bord';
     case 'ORGANIZATION':

@@ -366,11 +366,11 @@ export function adaptApiStudentProfileToUi(dto: ApiStudentProfileDto): StudentPr
     firstName: dto.firstName,
     lastName: dto.lastName,
     email: dto.email,
-    birthYear: dto.birthYear,
-    isMinor: dto.isMinor,
+    birthYear: dto.birthYear ?? undefined,
+    isMinor: Boolean(dto.isMinor),
     guardianConsentVerified: dto.guardianConsentVerified ?? undefined,
-    nationality: dto.nationality,
-    residenceCountry: dto.residenceCountry,
+    nationality: dto.nationality || '',
+    residenceCountry: dto.residenceCountry || '',
     city: dto.city || '',
     // Ne jamais inventer de valeur si le champ est vide ou null
     highestDiplomaObtained: dto.highestDiplomaObtained || '',
@@ -491,6 +491,8 @@ export function computeMissingPublicationFields(
 export function adaptApiScholarshipDraftToUi(
   dto: ApiScholarshipDraftDto
 ): ScholarshipDraft {
+  // RÈGLE STRICTE : ne jamais inventer de dates, durées, types de financement,
+  // pays, langues ou critères d'éligibilité absents de la réponse backend.
   const draft: ScholarshipDraft = {
     id: dto.id,
     title: dto.title || '',
@@ -499,11 +501,11 @@ export function adaptApiScholarshipDraftToUi(
     issuerOrganizationId: dto.issuerOrganizationId ?? undefined,
     issuerOrganizationName: dto.issuerOrganizationName || '',
     hostCountry: dto.hostCountry || '',
-    fundingType: dto.fundingType || 'Bourse complète (Frais + Vie + Transport)',
+    fundingType: dto.fundingType || '',
     financialSummary: dto.financialSummary || '',
     deadline: dto.deadline || '',
-    startDate: dto.startDate || '2027-09-15',
-    durationMonths: dto.durationMonths || 12,
+    startDate: dto.startDate || '',
+    durationMonths: dto.durationMonths ?? null,
     description: dto.description || '',
     benefits: dto.benefits || [],
     requiredDocuments: dto.requiredDocuments || [],
@@ -516,30 +518,19 @@ export function adaptApiScholarshipDraftToUi(
           specificConditions: dto.criteria.specificConditions || [],
           preferentialCriteria: dto.criteria.preferentialCriteria || [],
         }
-      : {
-          eligibleNationalities: ['Cameroun', 'Toutes'],
-          requiredResidenceCountries: ['Tous'],
-          requiredDiplomaObtained: ['Licence'],
-          targetStudyLevels: ['Master'],
-          eligibleDomains: ['Tous domaines'],
-          minGradeOut20: null,
-          maxAge: null,
-          requiresLanguageCertification: false,
-          specificConditions: [],
-          preferentialCriteria: [],
-        },
+      : null,
     sourceName: dto.sourceName || '',
     sourceUrl: dto.sourceUrl || '',
     applicationUrl: dto.applicationUrl ?? undefined,
     missingPublicationFields: [],
-    createdBy: dto.createdBy || 'Administrateur SCHOLARFIND',
+    createdBy: dto.createdBy || '',
     createdAt: dto.createdAt,
     updatedAt: dto.updatedAt || dto.createdAt,
     version: dto.version,
   };
 
   draft.missingPublicationFields =
-    dto.missingPublicationFields && dto.missingPublicationFields.length > 0
+    dto.missingPublicationFields !== undefined
       ? dto.missingPublicationFields
       : computeMissingPublicationFields(draft);
 

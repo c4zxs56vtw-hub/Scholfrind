@@ -18,7 +18,11 @@ import {
   setAccessToken,
 } from './tokenStore';
 import { formatApiErrorForUser } from './errorMessages';
-import { authApiService } from './services/scholarfindServices';
+import {
+  adminApiService,
+  authApiService,
+  studentApiService,
+} from './services/scholarfindServices';
 import { evaluateRouteAccess } from '../components/auth/ProtectedRoute';
 import type { ApiAuthResponse, ApiUserAccountDto } from './openapi.types';
 import type { UserAccount } from '../types';
@@ -161,15 +165,19 @@ test('FE-010B-2. apiConfig lit VITE_API_MODE/VITE_API_BASE_URL, ne persiste jama
     assert.equal(env.localStorage.dumpAll().includes('eyJ'), false);
     assert.equal(env.localStorage.dumpAll().includes('accessToken'), false);
 
-    // Vérification stricte des capacités par lot backend (SF-010B + SF-010C actifs ; SF-010D verrouillé)
+    // Vérification stricte des capacités par lot backend (LOT 1 : SF-010B/C/D + SF-016 actifs ; denyAll verrouillés)
     assert.equal(BACKEND_CAPABILITIES.authRegister, true);
+    assert.equal(BACKEND_CAPABILITIES.authGenericRegister, true);
     assert.equal(BACKEND_CAPABILITIES.authLogin, true);
     assert.equal(BACKEND_CAPABILITIES.authMe, true);
     assert.equal(BACKEND_CAPABILITIES.emailVerification, true);
     assert.equal(BACKEND_CAPABILITIES.passwordReset, true);
-    assert.equal(BACKEND_CAPABILITIES.sessionRefresh, false);
-    assert.equal(BACKEND_CAPABILITIES.serverLogout, false);
-    assert.equal(BACKEND_CAPABILITIES.workspaceSwitch, false);
+    assert.equal(BACKEND_CAPABILITIES.sessionRefresh, true);
+    assert.equal(BACKEND_CAPABILITIES.serverLogout, true);
+    assert.equal(BACKEND_CAPABILITIES.workspaceSwitch, true);
+    assert.equal(BACKEND_CAPABILITIES.studentProfileActivation, true);
+    assert.equal(BACKEND_CAPABILITIES.partnershipRequests, false);
+    assert.equal(BACKEND_CAPABILITIES.adminGovernanceAndBilling, false);
   } finally {
     env.restore();
   }
@@ -504,12 +512,20 @@ test('FE-010B-7. Limitation des tentatives (429 + Retry-After), erreurs 400/403/
   }
 });
 
-test('FE-010B-8. Garde-fous SF-010D : zéro appel fetch vers les endpoints SF-010D non disponibles en mode real', async () => {
+test('FE-010B-8. Garde-fous backend verrouillés : zéro appel fetch vers les endpoints denyAll (SF-080/SF-120) en mode real', async () => {
   const env = installMockBrowserGlobals();
   const prevFetch = globalThis.fetch;
   let fetchCallCount = 0;
 
   try {
+    assert.equal(BACKEND_CAPABILITIES.sessionRefresh, true);
+    assert.equal(BACKEND_CAPABILITIES.serverLogout, true);
+    assert.equal(BACKEND_CAPABILITIES.workspaceSwitch, true);
+    assert.equal(BACKEND_CAPABILITIES.authGenericRegister, true);
+    assert.equal(BACKEND_CAPABILITIES.studentProfileActivation, true);
+    assert.equal(BACKEND_CAPABILITIES.partnershipRequests, false);
+    assert.equal(BACKEND_CAPABILITIES.adminGovernanceAndBilling, false);
+
     saveApiRuntimeConfig({ mode: 'real', baseUrl: '/api/v1' });
     globalThis.fetch = (async () => {
       fetchCallCount += 1;
@@ -517,9 +533,9 @@ test('FE-010B-8. Garde-fous SF-010D : zéro appel fetch vers les endpoints SF-01
     }) as typeof fetch;
 
     const blockedCalls: Array<() => Promise<unknown>> = [
-      () => authApiService.refreshSession(),
-      () => authApiService.logoutUser(),
-      () => authApiService.switchActiveWorkspace('ORGANIZATION', 'org-1'),
+      () => studentApiService.listMyPartnershipRequests(),
+      () => adminApiService.getAuditLogs(),
+      () => adminApiService.listAllUsers(),
     ];
 
     for (const call of blockedCalls) {
